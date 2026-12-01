@@ -892,6 +892,12 @@
     "the market turned price lookups down both ways - pausing them until {0}": "장터가 두 방식 모두 가격 조회를 거부했습니다 - {0}까지 멈춥니다",
     "the market turned a price lookup down - pausing them until {0}": "장터가 가격 조회를 거부했습니다 - {0}까지 멈춥니다",
     "the market turned a search down - the next request asks for one item, to see whether it's only searches": "장터가 검색을 거부했습니다 - 검색만 거부되는지 보려고 다음 요청은 아이템 하나만 조회합니다",
+    "the market no longer has this search page (404) - the next request asks for one item, to see whether it's only searches": "마켓에 더 이상 이 검색 페이지가 없습니다 (404) - 다음 요청은 아이템 하나만 물어 검색만의 문제인지 확인합니다",
+    "the market's search answered in currency {0}, not US dollars - its prices aren't used, items are priced one at a time": "마켓 검색이 미국 달러가 아닌 통화 {0}(으)로 응답했습니다 - 그 가격은 쓰지 않고 아이템을 하나씩 시세 조회합니다",
+    "the market's new search shows every wear of a skin as one result - skins are priced one at a time": "마켓의 새 검색은 스킨의 모든 마모도를 하나의 결과로 보여 줍니다 - 스킨은 하나씩 시세 조회합니다",
+    "{0}: still going · {1} min so far · {2} market lookup(s) sent meanwhile": "{0}: 아직 진행 중 · 지금까지 {1}분 · 그동안 마켓 조회 {2}건 보냄",
+    "pricing spare items · {0} of about {1} lookups done": "남는 아이템 가격 확인 중 · 약 {1}건 중 {0}건 완료",
+    "{0}: given up after {1} min - it still wasn't done; asking again starts it over": "{0}: {1}분 후 중단함 - 아직 끝나지 않았음; 다시 요청하면 처음부터 시작함",
     "the market's answer was empty - pausing price lookups until {0}": "장터의 응답이 비어 있었습니다 - {0}까지 가격 조회를 멈춥니다",
     "the market is failing whatever it is asked - nothing counts against any item until it answers again": "장터가 무엇을 물어도 실패하고 있습니다 - 다시 응답할 때까지 어떤 아이템에도 실패로 세지 않습니다",
     "the market turns its searches down but answers single lookups - pricing one item at a time until {0}": "장터가 검색은 거부하고 개별 조회에는 응답합니다 - {0}까지 하나씩 가격을 조회합니다",
@@ -3478,7 +3484,15 @@
     "Steam didn't take the vote for {0} in the Steam Awards - it tries again at the next look": "Steam이 Steam 어워드에서 {0} 투표를 받지 않았습니다 - 다음 확인 때 다시 시도합니다",
     "{0} - next one waits: {1}": "{0} - 다음 단계 대기 중: {1}",
     "{0} of them skipped - nothing this account played fits them": "그중 {0}개는 건너뜀 - 이 계정이 플레이한 게임 중 맞는 게임이 없습니다",
-    "next award step waits: {0}": "어워드 다음 단계 대기 중: {0}"
+    "next award step waits: {0}": "어워드 다음 단계 대기 중: {0}",
+    "it isn't the offer that was asked for": "요청한 제안이 아닙니다",
+    "not every item on it is a normal trading card": "일반 트레이딩 카드가 아닌 아이템이 들어 있습니다",
+    "it would set back a set": "세트가 뒤로 밀립니다",
+    "card swap for an add-on · offer sent to {0} · {1} card(s) each way": "애드온 카드 교환 · {0}에게 제안 보냄 · 각각 {1}장",
+    "card swap for an add-on · confirm the offer to {0} from Steam's email": "애드온 카드 교환 · {0}에게 보낸 제안을 Steam 이메일에서 확인하세요",
+    "Steam didn't say what's on the offer": "Steam이 제안에 무엇이 있는지 알려주지 않았습니다",
+    "card swap for an add-on · confirm the offer to {0} in the Steam app": "애드온 카드 교환 · {0}에게 보낸 제안을 Steam 앱에서 확인하세요",
+    "card swap for an add-on · offer to {0} left for you to confirm in the Steam app · {1}": "애드온 카드 교환 · {0}에게 보낸 제안은 Steam 앱에서 확인을 기다립니다 · {1}"
   },
   "settings": {
     "BackupToTelegram": {
@@ -3940,6 +3954,10 @@
     "AddonTradesConfirm": {
       "label": "낯선 사람에게서 애드온이 수락한 거래 확인",
       "tip": "위험: 내 계정이 아닌 사람에게서 애드온이 수락한 거래도 여기 있는 인증기로 확인합니다 - 묻지 않고. 애드온이 잘못되면 보기도 전에 아이템을 내줍니다. 끄면 그런 거래는 수락되지만 Steam 앱에서 직접 확인할 때까지 기다립니다. 기본값은 꺼짐입니다."
+    },
+    "AddonSendSwaps": {
+      "label": "애드온이 다른 사람에게 카드 교환을 보내게 하기",
+      "tip": "설치한 애드온이 이 계정에서 gamer.farm 밖의 사람에게 1:1 트레이딩 카드 교환을 보낼 수 있게 합니다. 예를 들어 공개 카드 봇과 중복 카드를 교환할 때입니다. 남는 일반 카드만 나갑니다. 카드의 마지막 한 장, 진행 중인 배지에 아직 필요한 카드, \"절대 건드리지 않기\" 목록에 있는 것은 절대 나가지 않습니다. 주는 카드마다 같은 게임의 카드가 한 장씩 들어오고 어떤 세트도 진행이 줄지 않을 때만 제안이 자동으로 확인됩니다. 그 밖의 제안은 Steam 앱에서 확인할 때까지 기다립니다. 사람 모드 계정에서는 절대 쓰지 않습니다. 믿을 수 있는 애드온에만 쓰세요. 기본값은 꺼짐."
     },
     "TradeDelayMinMinutes": {
       "label": "거래 제안에 답하기까지 최소",

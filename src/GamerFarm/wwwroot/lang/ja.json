@@ -892,6 +892,12 @@
     "the market turned price lookups down both ways - pausing them until {0}": "マーケットが両方の方法で価格照会を拒否しました - {0} まで停止します",
     "the market turned a price lookup down - pausing them until {0}": "マーケットが価格照会を拒否しました - {0} まで停止します",
     "the market turned a search down - the next request asks for one item, to see whether it's only searches": "マーケットが検索を拒否しました - 検索だけの問題か確かめるため、次は1件だけ照会します",
+    "the market no longer has this search page (404) - the next request asks for one item, to see whether it's only searches": "マーケットにはこの検索ページがもうありません (404) - 次のリクエストは1つのアイテムだけを問い合わせ、検索だけの問題か確かめます",
+    "the market's search answered in currency {0}, not US dollars - its prices aren't used, items are priced one at a time": "マーケットの検索が米ドルではなく通貨 {0} で応答しました - その価格は使わず、アイテムを1つずつ査定します",
+    "the market's new search shows every wear of a skin as one result - skins are priced one at a time": "マーケットの新しい検索はスキンのすべての摩耗度を1つの結果として表示します - スキンは1つずつ査定します",
+    "{0}: still going · {1} min so far · {2} market lookup(s) sent meanwhile": "{0}: まだ実行中 · これまで{1}分 · その間にマーケット照会を{2}件送信",
+    "pricing spare items · {0} of about {1} lookups done": "余りアイテムの価格を調べています · 約{1}件中{0}件完了",
+    "{0}: given up after {1} min - it still wasn't done; asking again starts it over": "{0}: {1}分で打ち切りました - まだ終わっていませんでした。もう一度頼むと最初からやり直します",
     "the market's answer was empty - pausing price lookups until {0}": "マーケットの応答が空でした - {0}まで価格照会を停止します",
     "the market is failing whatever it is asked - nothing counts against any item until it answers again": "マーケットが何を聞いても失敗しています - 再び応答するまで、どのアイテムにも失敗を数えません",
     "the market turns its searches down but answers single lookups - pricing one item at a time until {0}": "マーケットが検索を拒否し、個別の照会には応答しています - {0} まで1件ずつ価格を照会します",
@@ -3478,7 +3484,15 @@
     "Steam didn't take the vote for {0} in the Steam Awards - it tries again at the next look": "Steamアワードでの{0}への投票をSteamが受け付けませんでした - 次の確認でもう一度試します",
     "{0} - next one waits: {1}": "{0} - 次は待機中: {1}",
     "{0} of them skipped - nothing this account played fits them": "うち{0}件はスキップ - このアカウントが遊んだゲームに該当するものがありません",
-    "next award step waits: {0}": "アワードの次のステップは待機中: {0}"
+    "next award step waits: {0}": "アワードの次のステップは待機中: {0}",
+    "it isn't the offer that was asked for": "頼まれたオファーではありません",
+    "not every item on it is a normal trading card": "通常のトレーディングカードではないアイテムが含まれています",
+    "it would set back a set": "セットが後退します",
+    "card swap for an add-on · offer sent to {0} · {1} card(s) each way": "アドオンのカード交換 · {0} にオファーを送信 · それぞれ {1} 枚",
+    "card swap for an add-on · confirm the offer to {0} from Steam's email": "アドオンのカード交換 · {0} へのオファーを Steam のメールで確認して",
+    "Steam didn't say what's on the offer": "Steamがオファーの中身を返しませんでした",
+    "card swap for an add-on · confirm the offer to {0} in the Steam app": "アドオンのカード交換 · {0} へのオファーを Steamアプリで確認して",
+    "card swap for an add-on · offer to {0} left for you to confirm in the Steam app · {1}": "アドオンのカード交換 · {0} へのオファーは Steamアプリでの確認待ちです · {1}"
   },
   "settings": {
     "BackupToTelegram": {
@@ -3940,6 +3954,10 @@
     "AddonTradesConfirm": {
       "label": "アドオンが他人から承認した取引を確認する",
       "tip": "危険：自分のアカウント以外の相手からアドオンが承認した取引も、ここにある認証で確認します - あなたに聞かずに。アドオンが間違えると、あなたが見る前にアイテムを渡してしまいます。オフなら、その取引は承認されますが、Steam アプリであなたが確認するまで待ちます。既定はオフです。"
+    },
+    "AddonSendSwaps": {
+      "label": "アドオンに他の人へのカード交換の送信を任せる",
+      "tip": "インストールしたアドオンが、このアカウントから gamer.farm の外の人へ 1 対 1 のトレーディングカード交換を送れるようにします。たとえば公開カードボットと重複カードを交換する場合です。送るのは余った通常カードだけです。カードの最後の 1 枚、進行中のバッジにまだ必要なカード、「絶対に触らない」リストのものは送りません。渡すカードすべてに同じゲームのカードが 1 枚ずつ入ってきて、どのセットも後退しないときだけ自動で承認します。それ以外は Steamアプリでの承認待ちになります。人間モードのアカウントでは使えません。信頼できるアドオンだけに。既定はオフ。"
     },
     "TradeDelayMinMinutes": {
       "label": "トレードオファーに答えるまで最短",

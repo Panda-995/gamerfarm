@@ -200,9 +200,41 @@ public sealed class GlobalConfig {
 	public bool? HealthAlertPopup { get; set; }
 
 	/// <summary>Steam groups every account joins - links or short names, comma separated. Open groups only. Starts
-	/// with the gamer.farm group; anyone can change or clear it. Its address on Steam is the one it was made with, before
-	/// the rename (steamcommunity.com/groups/gamerfarm is somebody else's group).</summary>
-	public string GroupsToJoin { get; set; } = "steamcommunity.com/groups/nocatfarm";
+	/// with the gamer.farm group; anyone can change or clear it (steamcommunity.com/groups/gamerfarm is somebody else's
+	/// group, so it's gamer_farm).</summary>
+	/// <remarks>2.0.9: the old group (groups/nocatfarm) is gone from Steam, so a saved list naming it gets the new group
+	/// in its place - only that one entry, everything else in the list is kept as it was.</remarks>
+	public string GroupsToJoin {
+		get => _groupsToJoin;
+		set => _groupsToJoin = WithoutOldGroup(value);
+	}
+
+	private string _groupsToJoin = NewGroup;
+
+	/// <summary>The gamer.farm Steam group, since 2.0.9.</summary>
+	public const string NewGroup = "steamcommunity.com/groups/gamer_farm";
+
+	/// <summary>A group list with the deleted nocatfarm group swapped for <see cref="NewGroup"/>; anything else untouched.</summary>
+	public static string WithoutOldGroup(string? list) {
+		if (string.IsNullOrEmpty(list)) {
+			return list ?? "";
+		}
+
+		string[] parts = list.Split(',');
+
+		for (int i = 0; i < parts.Length; i++) {
+			string p = parts[i].Trim().TrimEnd('/');
+			int at = p.LastIndexOf("groups/", StringComparison.OrdinalIgnoreCase);
+			string name = at >= 0 ? p[(at + 7)..] : p;
+
+			if (name.Equals("nocatfarm", StringComparison.OrdinalIgnoreCase)
+				&& ((at < 0) || p[..at].TrimEnd('/').EndsWith("steamcommunity.com", StringComparison.OrdinalIgnoreCase) || (at == 0))) {
+				parts[i] = (parts[i].StartsWith(' ') ? " " : "") + NewGroup;
+			}
+		}
+
+		return string.Join(",", parts);
+	}
 
 	public bool ExitWhenAllFinished { get; set; }
 
@@ -1312,6 +1344,13 @@ public sealed class BotConfig {
 	/// owner's phone.
 	/// </summary>
 	public bool AddonTradesConfirm { get; set; }
+
+	/// <summary>
+	/// 2.0.8 (PR #10): let add-ons send one for one card swaps to people outside gamer.farm with the 'sendswap' command. Off by
+	/// default, never on a human-mode account. Only spare normal cards go, and an offer is confirmed by itself only when
+	/// Steam's own offer shows a fair swap within each game (Commands.SendSwap.cs); otherwise it waits for the owner's phone.
+	/// </summary>
+	public bool AddonSendSwaps { get; set; }
 	public int TradeDelayMinMinutes { get; set; } = 2;
 	public int TradeDelayMaxMinutes { get; set; } = 15;
 	public string SendItemTypes { get; set; } = "cards";

@@ -445,6 +445,124 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	List<string> words = [.. GamerFarm.Commands.All.SelectMany(static c => $"{c.Aliases}|{c.HiddenAliases}".Split('|', StringSplitOptions.RemoveEmptyEntries).Prepend(c.Name)).Select(static w => w.ToLowerInvariant())];
 	List<string> twice = [.. words.GroupBy(static w => w).Where(static g => g.Count() > 1).Select(static g => g.Key)];
 	Check("commands: no word reaches two commands", twice.Count == 0, string.Join(", ", twice));
+
+	// ── 2.0.8 sendswap (PR #10): the request ──
+	string? badJson = GamerFarm.Commands.ParseSwapAssets("""{"give":[{"app":753,"context":"6","id":"123"}],"want":[{"app":753,"context":6,"id":456}]}""", out var giveAssets, out var wantAssets);
+	Check("sendswap: assets are read from numbers or strings, on either side",
+		(badJson == null) && (giveAssets.Count == 1) && (giveAssets[0].AssetId == 123) && (wantAssets.Count == 1) && (wantAssets[0].AssetId == 456), badJson ?? "");
+	string ssMany = string.Join(",", Enumerable.Range(1, 26).Select(static i => $$"""{"app":753,"context":"6","id":"{{i}}"}"""));
+	string ssManyWant = string.Join(",", Enumerable.Range(101, 26).Select(static i => $$"""{"app":753,"context":"6","id":"{{i}}"}"""));
+	Check("sendswap: no cards to give, bad JSON, a missing context and too ssMany assets are refused",
+		GamerFarm.Commands.ParseSwapAssets("""{"give":[]}""", out _, out _) != null
+		&& GamerFarm.Commands.ParseSwapAssets("<html>", out _, out _) != null
+		&& GamerFarm.Commands.ParseSwapAssets("""{"give":[{"app":753,"id":"1"}]}""", out _, out _) != null
+		&& (GamerFarm.Commands.ParseSwapAssets("{\"give\":[" + ssMany + "],\"want\":[" + ssManyWant + "]}", out _, out _)?.Contains("25", StringComparison.Ordinal) == true));
+	Check("sendswap: a swap needs both sides, no duplicate assets",
+		GamerFarm.Commands.ParseSwapAssets("""{"give":[{"app":753,"context":"6","id":"1"}]}""", out _, out _) != null
+		&& GamerFarm.Commands.ParseSwapAssets("""{"give":[{"app":753,"context":"6","id":"1"},{"app":753,"context":"6","id":"1"}],"want":[{"app":753,"context":"6","id":"2"},{"app":753,"context":"6","id":"3"}]}""", out _, out _) != null);
+	Check("sendswap: normal trading cards only - a foil, another app or another context is refused, on either side",
+		(GamerFarm.Commands.ParseSwapAssets("""{"give":[{"app":753,"context":"6","id":"1","foil":true}],"want":[{"app":753,"context":"6","id":"2"}]}""", out _, out _)?.Contains("foil", StringComparison.Ordinal) == true)
+		&& GamerFarm.Commands.ParseSwapAssets("""{"give":[{"app":753,"context":"6","id":"1"}],"want":[{"app":753,"context":"6","id":"2","foil":true}]}""", out _, out _) != null
+		&& GamerFarm.Commands.ParseSwapAssets("""{"give":[{"app":753,"context":"6","id":"1"}],"want":[{"app":730,"context":"2","id":"2"}]}""", out _, out _) != null
+		&& GamerFarm.Commands.ParseSwapAssets("""{"give":[{"app":753,"context":"7","id":"1"}],"want":[{"app":753,"context":"6","id":"2"}]}""", out _, out _) != null);
+	Check("sendswap: listed with help, refused from gamer.mom and Steam chat, like the other send commands",
+		GamerFarm.Commands.All.Any(c => (c.Name == "sendswap") && c.Help.Contains("SteamID64", StringComparison.Ordinal))
+		&& !GamerFarm.Web.FarmWeb.CommandAllowed(null, "sendswap main 76561198000000000 token {}")
+		&& GamerFarm.Commands.SteamChatRefuses("sendswap"));
+	string sendswapLine = "sendswap main 76561198000000000 AbCD12 {\"give\":[{\"app\":753,\"context\":\"6\",\"id\":\"1\"}],\"want\":[{\"app\":753,\"context\":\"6\",\"id\":\"2\"}]}";
+	string sendswapLog = GamerFarm.Commands.LineForLog(sendswapLine);
+	Check("sendswap: the trade token is masked in the log, the SteamID64 is not",
+		sendswapLog.Contains("***", StringComparison.Ordinal) && sendswapLog.Contains("AbCD12", StringComparison.Ordinal) == false && sendswapLog.Contains("76561198000000000", StringComparison.Ordinal), sendswapLog);
+	string ssSource = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "GamerFarm", "Commands.SendSwap.cs")).Replace("\r\n", "\n");
+	Check("sendswap: a full command line finds the compact JSON argument, not the token",
+		GamerFarm.Commands.ParseSwapAssets(GamerFarm.Commands.Tail(sendswapLine, 4), out var lineGive, out var lineWant) == null
+		&& lineGive.Count == 1 && lineWant.Count == 1
+		&& GamerFarm.Commands.ParseSwapAssets(GamerFarm.Commands.Tail(sendswapLine, 3), out _, out _) != null
+		&& ssSource.Contains("ParseSwapAssets(Tail(line, 4)", StringComparison.Ordinal));
+
+	// ── rule 1: off unless the account allows it; rule 2: never in human mode ──
+	GamerFarm.Config.SettingDef? ssDef = GamerFarm.Config.Settings.FindBot("AddonSendSwaps");
+	Check("sendswap rule 1: 'Let add-ons send card swaps to other people' is a per-account switch, off by default, under Trades (Show advanced)",
+		!new GamerFarm.Config.BotConfig().AddonSendSwaps
+		&& ssDef is { Kind: GamerFarm.Config.SettingKind.Bool, Advanced: true, Section: GamerFarm.Config.Settings.SecTrading, Label: "Let add-ons send card swaps to other people" }
+		&& GamerFarm.Core.SettingsCopy.KeptAsTheyAre.Contains("AddonSendSwaps"));
+	Check("sendswap rule 2: the switch is hidden in human mode (Mode rage)", ssDef is { Mode: "rage" });
+	var ssOffCfg = new GamerFarm.Config.BotConfig();
+	var ssOnCfg = new GamerFarm.Config.BotConfig { AddonSendSwaps = true };
+	var ssHumanCfg = new GamerFarm.Config.BotConfig { AddonSendSwaps = true, LegitMode = true };
+	string? ssOffWhy = GamerFarm.Commands.SendSwapRefused("swapoff", ssOffCfg), ssHumanWhy = GamerFarm.Commands.SendSwapRefused("swaphuman", ssHumanCfg);
+	Check("sendswap rule 1: with the switch off it refuses, naming the switch", ssOffWhy?.Contains("Let add-ons send card swaps to other people", StringComparison.Ordinal) == true, ssOffWhy ?? "null");
+	Check("sendswap rule 2: a human-mode account refuses even with the switch on, and says why", ssHumanWhy?.Contains("human mode", StringComparison.Ordinal) == true, ssHumanWhy ?? "null");
+	Check("sendswap rules 1+2: a robot account with the switch on may", GamerFarm.Commands.SendSwapRefused("swapon", ssOnCfg) == null);
+	Check("sendswap rules 1+2: checked first, before the request or the account's sign-in is looked at",
+		ssSource.IndexOf("SendSwapRefused(bot.Name, bot.Cfg)", StringComparison.Ordinal) is int ssGateAt and > 0
+		&& (ssGateAt < ssSource.IndexOf("ParseSwapAssets(Tail(line, 4)", StringComparison.Ordinal))
+		&& (ssGateAt < ssSource.IndexOf("bot.IsOnline", StringComparison.Ordinal)));
+
+	// ── rule 4: only spare copies go - 'sell''s keep rule, never the last copy, never one a badge still needs ──
+	static GamerFarm.Core.CardExchange.OwnCard SsOwn(ulong asset, uint game, ulong cls, string name) =>
+		new(asset, cls, game, $"{game}-{name}", name, true, 1);
+	List<GamerFarm.Core.CardExchange.OwnCard> ssOwnCards = [
+		SsOwn(1, 100, 11, "Alpha"),                                                     // one copy only
+		SsOwn(2, 100, 12, "Beta"), SsOwn(3, 100, 12, "Beta"),                             // two copies
+		SsOwn(4, 200, 21, "Gamma"), SsOwn(5, 200, 21, "Gamma"),                           // two copies, a maxed badge
+		SsOwn(6, 300, 31, "Delta"), SsOwn(7, 300, 31, "Delta"), SsOwn(8, 300, 31, "Delta")  // three copies
+	];
+	GamerFarm.Core.CardExchange.Rules ssNoKeep = new(1, [], []);
+	Dictionary<uint, int> ssLv = new() { [100] = 0, [200] = 5, [300] = 0 };
+	HashSet<ulong> ssNone = [];
+	List<string> SsNotSpare(IReadOnlyCollection<ulong> give, Func<uint, bool?> whole, bool buying = false, IReadOnlySet<ulong>? leaving = null,
+		GamerFarm.Core.CardExchange.Rules? rules = null) =>
+		GamerFarm.Commands.NotSpare(ssOwnCards, give, leaving ?? ssNone, ssLv, whole, buying, rules ?? ssNoKeep);
+	Check("sendswap rule 4: a card held only once never goes, and is named", SsNotSpare([1], static _ => false) is ["Alpha"]);
+	Check("sendswap rule 4: a partial set keeps one of each - the second copy is spare", SsNotSpare([2], static _ => false).Count == 0);
+	Check("sendswap rule 4: a whole set keeps a copy for every level still to craft - two of five aren't spare", SsNotSpare([2], static _ => true) is ["Beta"]);
+	Check("sendswap rule 4: not knowing whether the set is whole keeps as a whole one does", SsNotSpare([2], static _ => null) is ["Beta"]);
+	Check("sendswap rule 4: buying cards on keeps a partial set's copies for its levels too", SsNotSpare([2], static _ => false, buying: true) is ["Beta"]);
+	Check("sendswap rule 4: a finished badge needs nothing more, but the last copy still stays",
+		(SsNotSpare([4], static _ => true).Count == 0) && (SsNotSpare([4, 5], static _ => true) is ["Gamma"]));
+	Check("sendswap rule 4: two copies asked of three in a partial set go; all three never do",
+		(SsNotSpare([6, 7], static _ => false).Count == 0) && (SsNotSpare([6, 7, 8], static _ => false) is ["Delta"]));
+	Check("sendswap rule 4: a copy already on another offer doesn't count as held", SsNotSpare([2], static _ => false, leaving: new HashSet<ulong> { 3 }) is ["Beta"]);
+	Check("sendswap rule 4: the never-touch lists and 'Keep this ssMany' win",
+		(SsNotSpare([6], static _ => false, rules: new GamerFarm.Core.CardExchange.Rules(1, [300], [])) is ["Delta"])
+		&& (SsNotSpare([6], static _ => false, rules: new GamerFarm.Core.CardExchange.Rules(1, [], ["Delta"])) is ["Delta"])
+		&& (SsNotSpare([6], static _ => false, rules: new GamerFarm.Core.CardExchange.Rules(3, [], [])) is ["Delta"]));
+	Check("sendswap rule 4: every card that isn't spare is named, once", SsNotSpare([1, 2, 4, 5, 6], static _ => true).Order().SequenceEqual(["Alpha", "Beta", "Delta", "Gamma"]), string.Join(", ", SsNotSpare([1, 2, 4, 5, 6], static _ => true)));
+	Check("sendswap rule 4: the command refuses the whole request when any card isn't spare, before anything is sent",
+		ssSource.IndexOf("if (notSpare.Count > 0)", StringComparison.Ordinal) is int ssRefuseAt and > 0
+		&& (ssSource.IndexOf("Looting.SendCardSwapAsync(", StringComparison.Ordinal) > ssRefuseAt));
+
+	// ── rule 3: confirmed by itself only when Steam's offer is a fair swap within each game ──
+	static GamerFarm.Core.TradeOffers.Item SsCard(ulong asset, uint game, ulong cls, string type = "Game Trading Card", bool described = true) =>
+		new(753, "6", asset, cls, 0, 1, type, $"card {cls}", game, described, "", $"{game}-card {cls}");
+	static GamerFarm.Core.TradeOffers.Offer SsMade(List<GamerFarm.Core.TradeOffers.Item> giving, List<GamerFarm.Core.TradeOffers.Item> receiving) =>
+		new(9001, 76561198000000001UL, GamerFarm.Core.TradeOffers.NeedsConfirmation, true, null, giving, receiving);
+	Dictionary<GamerFarm.Core.SwapRules.Card, int> ssHeld = new() {
+		[new(100, 12)] = 3, [new(100, 13)] = 1,   // game 100: three of card 12, one of card 13, ssNone of card 14
+		[new(200, 21)] = 2
+	};
+	(bool Fair, GamerFarm.Core.Said Why) SsFair(GamerFarm.Core.TradeOffers.Offer o, ulong[] gave, ulong[] wanted) => GamerFarm.Commands.SwapFairToConfirm(o, gave, wanted, ssHeld);
+	Check("sendswap rule 3: a spare copy for a missing card of the same game is confirmed",
+		SsFair(SsMade([SsCard(1, 100, 12)], [SsCard(50, 100, 14)]), [1], [50]).Fair);
+	Check("sendswap rule 3: a card from another game coming in is not confirmed",
+		SsFair(SsMade([SsCard(1, 100, 12)], [SsCard(50, 300, 31)]), [1], [50]) is (false, var ssOtherGame) && ssOtherGame.ToString().Contains("one for one", StringComparison.Ordinal));
+	Check("sendswap rule 3: a foil or anything else coming in is not confirmed",
+		!SsFair(SsMade([SsCard(1, 100, 12)], [SsCard(50, 100, 14, "Game Foil Trading Card")]), [1], [50]).Fair
+		&& !SsFair(SsMade([SsCard(1, 100, 12)], [SsCard(50, 100, 14, "Game Profile Background")]), [1], [50]).Fair);
+	Check("sendswap rule 3: an item Steam didn't describe is not confirmed - it waits for the owner",
+		!SsFair(SsMade([SsCard(1, 100, 12)], [SsCard(50, 100, 14, described: false)]), [1], [50]).Fair);
+	Check("sendswap rule 3: an offer that isn't the one asked for is not confirmed",
+		!SsFair(SsMade([SsCard(1, 100, 12)], [SsCard(51, 100, 14)]), [1], [50]).Fair
+		&& !SsFair(SsMade([SsCard(1, 100, 12), SsCard(2, 100, 12)], [SsCard(50, 100, 14)]), [1], [50]).Fair);
+	Check("sendswap rule 3: one that sets a set back is not confirmed",
+		!SsFair(SsMade([SsCard(3, 100, 13)], [SsCard(50, 100, 12)]), [3], [50]).Fair);
+	Check("sendswap rule 3: the authenticator is only used after the offer Steam made passed the check",
+		ssSource.Split("ConfirmMobileAsync(").Length == 2
+		&& ssSource.IndexOf("if (fair) {", StringComparison.Ordinal) is int ssFairAt and > 0
+		&& ssSource.IndexOf("ConfirmMobileAsync(", StringComparison.Ordinal) > ssFairAt
+		&& ssSource.IndexOf("TradeOffers.OneAsync(", StringComparison.Ordinal) is int ssReadAt and > 0 && (ssReadAt < ssFairAt)
+		&& !ssSource.Contains("SendOfferAsync", StringComparison.Ordinal));
 }
 
 // ── reconnects: the wait grows, and stops at five minutes ─────────────────────────────────────────────────
@@ -1326,6 +1444,18 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		todoText.Contains("Still to do") && todoText.Contains("- set a dashboard password") && todoText.Contains("- turn on Open to other devices"), todoText.Replace(Environment.NewLine, " | "));
 
 	Check("said: English with the values in, whatever the language", new GamerFarm.Core.Said("{0} of {1} - {{kept}}", 3, "x").ToEnglish() == "3 of x - {kept}");
+
+	// 2.0.9: the nocatfarm Steam group is gone; the gamer.farm group (gamer_farm) takes its place, nothing else changes.
+	Check("groups (2.0.9): a new install joins the gamer.farm group", new GamerFarm.Config.GlobalConfig().GroupsToJoin == "steamcommunity.com/groups/gamer_farm");
+	Check("groups (2.0.9): a saved old group becomes the new one, in any spelling, and other groups stay",
+		GamerFarm.Config.GlobalConfig.WithoutOldGroup("steamcommunity.com/groups/nocatfarm") == "steamcommunity.com/groups/gamer_farm"
+		&& GamerFarm.Config.GlobalConfig.WithoutOldGroup("https://steamcommunity.com/groups/nocatfarm/") == "steamcommunity.com/groups/gamer_farm"
+		&& GamerFarm.Config.GlobalConfig.WithoutOldGroup("nocatfarm") == "steamcommunity.com/groups/gamer_farm"
+		&& GamerFarm.Config.GlobalConfig.WithoutOldGroup("steam-cards-trade, steamcommunity.com/groups/nocatfarm") == "steam-cards-trade, steamcommunity.com/groups/gamer_farm"
+		&& GamerFarm.Config.GlobalConfig.WithoutOldGroup("steamcommunity.com/groups/nocatfarm2,idle") == "steamcommunity.com/groups/nocatfarm2,idle"
+		&& GamerFarm.Config.GlobalConfig.WithoutOldGroup("") == ""
+		&& new GamerFarm.Config.GlobalConfig { GroupsToJoin = "groups/nocatfarm" }.GroupsToJoin == "steamcommunity.com/groups/gamer_farm"
+		&& System.Text.Json.JsonSerializer.Deserialize<GamerFarm.Config.GlobalConfig>("{\"GroupsToJoin\":\"steamcommunity.com/groups/nocatfarm\"}")!.GroupsToJoin == "steamcommunity.com/groups/gamer_farm");
 
 	GamerFarm.Config.GlobalConfig g = new() { WebHost = "127.0.0.1", WebPort = 7242 };
 	GamerFarm.Core.DashboardLinks.Links local = GamerFarm.Core.DashboardLinks.For(g);
@@ -13312,7 +13442,7 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	List<(uint App, uint Game, int Class, int Border, string Hash, int Cents, int Listings)> market = [];
 	string Json(object o) => System.Text.Json.JsonSerializer.Serialize(o);
 	HttpResponseMessage Answer(HttpRequestMessage request) {
-		string url = Uri.UnescapeDataString(request.RequestUri!.Query.TrimStart('?'));
+		string url = Uri.UnescapeDataString(SteamSearch.Query(request).TrimStart('?'));
 		Dictionary<string, List<string>> q = [];
 		foreach (string part in url.Split('&')) {
 			int eq = part.IndexOf('=');
@@ -13323,17 +13453,17 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		string One(string k) => q.TryGetValue(k, out List<string>? v) ? v[0] : "";
 		uint app = uint.Parse(One("appid"));
 
-		if (request.RequestUri.AbsolutePath.StartsWith("/market/priceoverview", StringComparison.Ordinal)) {
+		if (request.RequestUri!.AbsolutePath.StartsWith("/market/priceoverview", StringComparison.Ordinal)) {
 			var hit = market.FirstOrDefault(m => (m.App == app) && (m.Hash == One("market_hash_name")));
 			return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(hit.Hash == null ? "{\"success\":false}"
 				: Json(new { success = true, lowest_price = $"${hit.Cents / 100m:0.00}", median_price = $"${(hit.Cents - 1) / 100m:0.00}" })) };
 		}
 
 		IEnumerable<(uint App, uint Game, int Class, int Border, string Hash, int Cents, int Listings)> found = market.Where(m => m.App == app);
-		if (q.TryGetValue("category_753_Game[]", out List<string>? games)) found = found.Where(m => games.Contains($"tag_app_{m.Game}"));
-		if (q.TryGetValue("category_753_item_class[]", out List<string>? classes)) found = found.Where(m => classes.Contains($"tag_item_class_{m.Class}"));
-		if (q.TryGetValue("category_753_cardborder[]", out List<string>? borders)) found = found.Where(m => (m.Class == 2) && borders.Contains($"tag_cardborder_{m.Border}"));
-		if (One("query") is { Length: > 0 } words) found = found.Where(m => words.Split(' ').All(w => m.Hash.Contains(w, StringComparison.OrdinalIgnoreCase)));
+		if (q.TryGetValue("category_Game", out List<string>? games)) found = found.Where(m => games.Contains($"app_{m.Game}"));
+		if (q.TryGetValue("category_item_class", out List<string>? classes)) found = found.Where(m => classes.Contains($"item_class_{m.Class}"));
+		if (q.TryGetValue("category_cardborder", out List<string>? borders)) found = found.Where(m => (m.Class == 2) && borders.Contains($"cardborder_{m.Border}"));
+		if (One("q") is { Length: > 0 } words) found = found.Where(m => words.Split(' ').All(w => m.Hash.Contains(w, StringComparison.OrdinalIgnoreCase)));
 		var all = found.OrderByDescending(static m => m.Listings).ToList();
 		int start = int.Parse(One("start"));
 		return new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent(Json(new {
@@ -13402,10 +13532,10 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		var mixed = GamerFarm.PriceBook.NextAsk(L((753, "222-A (Trading Card)"), (753, "222-Hills (Profile Background)")));
 		var skin = GamerFarm.PriceBook.NextAsk(L((730, "Fake-9 | Testline (Field-Tested)"), (730, "StatTrak™ Fake-9 | Testline (Minimal Wear)")));
 		var alone = GamerFarm.PriceBook.NextAsk(L((753, "222-A (Trading Card)"), (753, "333-B (Trading Card)")));
-		Check("market search: narrowed to the kinds wanted - normal cards alone also by border; the skin searched by its plain name; one item asked alone",
-			(normalOnly.Search == "/market/search/render/?norender=1&appid=753&category_753_Game[]=tag_app_222&category_753_item_class[]=tag_item_class_2&category_753_cardborder[]=tag_cardborder_0")
-			&& (mixed.Search == "/market/search/render/?norender=1&appid=753&category_753_Game[]=tag_app_222&category_753_item_class[]=tag_item_class_2&category_753_item_class[]=tag_item_class_3")
-			&& (skin.Search == "/market/search/render/?norender=1&appid=730&search_descriptions=0&query=Fake-9%20Testline") && (skin.SearchApp == 730)
+		Check("market search: narrowed to the kinds wanted - normal cards alone also by border; a skin asked alone (2.0.6: the new search groups its wears); one item asked alone",
+			(normalOnly.Search == "/market/search?appid=753&category_Game=app_222&category_item_class=item_class_2&category_cardborder=cardborder_0")
+			&& (mixed.Search == "/market/search?appid=753&category_Game=app_222&category_item_class=item_class_2&category_item_class=item_class_3")
+			&& (skin.Search == null) && (skin.Hash == "Fake-9 | Testline (Field-Tested)")
 			&& (alone.Search == null) && (alone.Hash == "222-A (Trading Card)"),
 			$"{normalOnly.Search} / {mixed.Search} / {skin.Search} / {alone.Search}");
 
@@ -13426,16 +13556,17 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		int before = Asked();
 		bool done = await GamerFarm.PriceBook.PriceAsync(wanted, 100, CancellationToken.None);
 		int used = Asked() - before;
-		Check("market search: 3 cards, 2 wears of a skin, a case and one unlisted card - 4 requests, not 7, every one priced",
-			done && (used == 4) && wanted.All(w => !GamerFarm.PriceBook.NeedsRefresh(w.App, w.Hash)) && (fake.Calls == used), $"{used} requests");
+		// 2.0.6: the new search shows a skin's wears as one result, so each wear is its own priceoverview.
+		Check("market search: 3 cards, 2 wears of a skin, a case and one unlisted card - 5 requests, not 7, every one priced",
+			done && (used == 5) && wanted.All(w => !GamerFarm.PriceBook.NeedsRefresh(w.App, w.Hash)) && (fake.Calls == used), $"{used} requests");
 		Check("market search: every price a page returns is kept, asked for or not; lowest listing everywhere",
 			(GamerFarm.PriceBook.Known(753, $"{g1}-Card5-{tag} (Trading Card)") == 0.10m) && (GamerFarm.PriceBook.Known(753, $"{g1}-Card8-{tag} (Trading Card)") == 0.13m)
-			&& (GamerFarm.PriceBook.Known(730, $"Fake-9 | Line{tag} (Battle-Scarred)") == 26.29m) && (GamerFarm.PriceBook.Known(730, $"Fake Case {tag}") == 0.77m)
+			&& (GamerFarm.PriceBook.Known(730, $"Fake-9 | Line{tag} (Battle-Scarred)") == null) && (GamerFarm.PriceBook.Known(730, $"Fake Case {tag}") == 0.77m)
 			&& (GamerFarm.PriceBook.Known(753, $"{g1}-Gone-{tag} (Trading Card)") == 0m));
 
 		// The same items for a second account, and items a page already priced for the first: nothing is asked again.
 		before = Asked();
-		await GamerFarm.PriceBook.PriceAsync([.. wanted, (753, $"{g1}-Card5-{tag} (Trading Card)"), (730, $"Fake-9 | Line{tag} (Battle-Scarred)")], 100, CancellationToken.None);
+		await GamerFarm.PriceBook.PriceAsync([.. wanted, (753, $"{g1}-Card5-{tag} (Trading Card)")], 100, CancellationToken.None);
 		Check("market search: the same items again, or ones another search priced - no request at all", Asked() == before, $"{Asked() - before}");
 
 		// Read on only while the pages left are fewer than the items left: two foils that aren't on the first of three
@@ -13541,15 +13672,13 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		// The page size is what Steam's answer says, not what was asked for: count=100 asked, a page of ten told.
 		FieldInfo pageSizeF = pb.GetField("_pageSize", All)!;
 		pageSizeF.SetValue(null, 100);   // as if a bigger page had been seen once
-		market.Add((730, 0, 0, 0, $"Size Probe {tag} (Field-Tested)", 5, 5));
-		market.Add((730, 0, 0, 0, $"Size Probe {tag} (Minimal Wear)", 6, 5));
-		await GamerFarm.PriceBook.PriceAsync([(730, $"Size Probe {tag} (Field-Tested)"), (730, $"Size Probe {tag} (Minimal Wear)")], 100, CancellationToken.None);
+		for (int i = 0; i < 25; i++) market.Add((753, 5400, 2, 0, $"5400-Size Probe {i} {tag} (Trading Card)", 5, 5));
+		await GamerFarm.PriceBook.PriceAsync([(753, $"5400-Size Probe 0 {tag} (Trading Card)"), (753, $"5400-Size Probe 1 {tag} (Trading Card)")], 100, CancellationToken.None);
 		int told = (int) pageSizeF.GetValue(null)!;
-		bool askedHundred = fake.Url.Contains("count=100", StringComparison.Ordinal);
+		bool askedHundred = SteamSearch.PathAndQuery(new Uri(fake.Url)).Contains("count=100", StringComparison.Ordinal);
 		fakePage = 20;
-		market.Add((730, 0, 0, 0, $"Size Probe Two {tag} (Field-Tested)", 5, 5));
-		market.Add((730, 0, 0, 0, $"Size Probe Two {tag} (Minimal Wear)", 6, 5));
-		await GamerFarm.PriceBook.PriceAsync([(730, $"Size Probe Two {tag} (Field-Tested)"), (730, $"Size Probe Two {tag} (Minimal Wear)")], 100, CancellationToken.None);
+		for (int i = 0; i < 25; i++) market.Add((753, 5401, 2, 0, $"5401-Size Probe {i} {tag} (Trading Card)", 5, 5));
+		await GamerFarm.PriceBook.PriceAsync([(753, $"5401-Size Probe 0 {tag} (Trading Card)"), (753, $"5401-Size Probe 1 {tag} (Trading Card)")], 100, CancellationToken.None);
 		Check("market: the page size is taken from Steam's answer - ten signed out, and whatever it says if that changes",
 			(told == 10) && ((int) pageSizeF.GetValue(null)! == 20) && askedHundred, $"{told}, then {pageSizeF.GetValue(null)}");
 		fakePage = 10;
@@ -13898,6 +14027,316 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	}
 }
 
+// ── a retired search endpoint: its 404 refuses searches, never pauses a listing's priceoverview ────────────────────
+{
+	const BindingFlags All = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
+	Type pb = typeof(GamerFarm.PriceBook);
+	string realRoot = GamerFarm.Config.ConfigStore.Root;
+	GamerFarm.Config.GlobalConfig liveBefore = GamerFarm.Config.Live.Global;
+	var getBefore = GamerFarm.Core.SparePrices.Get;
+	string tmpRoot = Path.Combine(Path.GetTempPath(), "nf-search404-" + Guid.NewGuid().ToString("N"));
+	FieldInfo F(string n) => pb.GetField(n, All)!;
+	T Field<T>(string n) => (T) F(n).GetValue(null)!;
+	PropertyInfo gapP = pb.GetProperty("GapForTests", All)!;
+	object httpBefore = F("Http").GetValue(null)!, httpBBefore = F("HttpB").GetValue(null)!;
+	string host = GamerFarm.Core.WebSession.Community.Host;
+	string sack = GamerFarm.Core.SparePrices.SackHash;
+	const string SearchPath = "/market/search/render/?norender=1&appid=753&start=0&count=100&currency=1";
+	const string Quote = """{"success":true,"lowest_price":"$1.23","median_price":"$1.20","volume":"16"}""";
+	const string SearchPage = """{"success":true,"pagesize":10,"total_count":0,"results":[]}""";
+
+	void OpenHost() {
+		((System.Collections.IDictionary) typeof(GamerFarm.Core.Limiters).GetField("WebBackoff", All)!.GetValue(null)!).Remove(host);
+		GamerFarm.Core.Limiters.Remember(host, DateTime.MinValue, 0);
+	}
+
+	List<(char Way, string Path)> sent = [];
+	Func<HttpRequestMessage, HttpResponseMessage> answer = static _ => new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+	FakePing Client(char way) => new((request, _) => {
+		lock (sent) sent.Add((way, request.RequestUri!.AbsolutePath));
+		return Task.FromResult(answer(request));
+	});
+	string Ways() {
+		lock (sent) return string.Concat(sent.Select(static s => s.Way));
+	}
+	HttpResponseMessage Json(string body) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) };
+	HttpResponseMessage Status(System.Net.HttpStatusCode code) => new(code);
+	// 2.0.6: a search is asked through the new page's query (/market/actions) - its 404 is a search's all the same.
+	bool IsSearch(HttpRequestMessage r) => r.RequestUri!.AbsolutePath.StartsWith("/market/search", StringComparison.Ordinal) || (r.RequestUri.AbsolutePath == "/market/actions");
+
+	void Fresh() {
+		OpenHost();
+		F("_coolLoaded").SetValue(null, true);
+		F("_coolUntil").SetValue(null, DateTime.MinValue);
+		F("_coolSeconds").SetValue(null, 0);
+		F("_saidRefused").SetValue(null, false);
+		F("_way").SetValue(null, 0);
+		F("_goodWay").SetValue(null, 0);
+		F("_refusedInRow").SetValue(null, 0);
+		F("_checkFirst").SetValue(null, false);
+		F("_searchOffUntil").SetValue(null, DateTime.MinValue);
+		F("_searchOffMinutes").SetValue(null, 0);
+		F("_searchDoubt").SetValue(null, -1);
+		F("_lastCall").SetValue(null, DateTime.MinValue);
+		Array.Fill((DateTime[]) F("AnsweredAt").GetValue(null)!, DateTime.MinValue);
+		((System.Collections.IDictionary) F("Suspects").GetValue(null)!).Clear();
+		F("_marketDown").SetValue(null, false);
+		GamerFarm.PriceBook.ForListing.Value = false;
+		GamerFarm.Core.SparePrices.Get = GamerFarm.PriceBook.MarketGetAsync;
+		GamerFarm.Core.MarketQuotes.Reset();
+		GamerFarm.Core.Limiters.Remember("market", DateTime.MinValue, 0);
+		GamerFarm.Core.Limiters.Remember("market-way", DateTime.UtcNow, 0);
+		lock (sent) sent.Clear();
+		answer = r => IsSearch(r) ? Status(System.Net.HttpStatusCode.NotFound) : Json(Quote);
+	}
+
+	async Task<GamerFarm.Core.MarketQuote?> Listing(string hash) {
+		GamerFarm.PriceBook.ForListing.Value = true;
+		try { return await GamerFarm.Core.MarketQuotes.FetchAsync(hash, 1, CancellationToken.None).ConfigureAwait(false); }
+		finally { GamerFarm.PriceBook.ForListing.Value = false; }
+	}
+
+	try {
+		GamerFarm.Config.ConfigStore.UseRoot(tmpRoot);
+		GamerFarm.Config.Live.Global = new GamerFarm.Config.GlobalConfig { MarketGapSeconds = 8, WebRequestGapMs = 0 };
+		gapP.SetValue(null, 0d);
+		F("Http").SetValue(null, new HttpClient(Client('A')));
+		F("HttpB").SetValue(null, new HttpClient(Client('B')));
+
+		// 1. The retired search page 404s on the way that hasn't answered: one refused search, no global pause.
+		Fresh();
+		bool shortlist = await GamerFarm.Core.SparePrices.PriceGameAsync(753, CancellationToken.None);
+		bool searchRefused = !shortlist && (GamerFarm.PriceBook.PausedUntil == null) && (Field<DateTime>("_coolUntil") == DateTime.MinValue)
+			&& (Field<int>("_coolSeconds") == 0) && (Field<int>("_searchDoubt") >= 0) && (Ways() == "A") && (sent.Count == 1) && (Field<int>("_way") == 0);
+		Check("market: a retired search's 404 refuses that search without flipping ways or pausing price lookups",
+			searchRefused, $"{Ways()}, pause {GamerFarm.PriceBook.PausedUntil}, doubt {Field<int>("_searchDoubt")}");
+
+		// The sack's final reprice is a priceoverview on the other way: it is answered, and searches alone go off.
+		GamerFarm.Core.MarketQuote? listing = await Listing(sack);
+		bool repriced = (listing?.Lowest == 123) && (Ways() == "AA") && (sent.Count == 2) && (sent[1].Path == "/market/priceoverview/")
+			&& (GamerFarm.PriceBook.PausedUntil == null) && GamerFarm.PriceBook.SearchOff && (Field<int>("_searchOffMinutes") == 30);
+		Check("market: a sack's listing reprice still gets its price after a search 404 - only searches go off", repriced, $"{Ways()}, pause {GamerFarm.PriceBook.PausedUntil}");
+
+		// 2. The same 404 from a way that had just answered must not step into the market's ladder either.
+		F("_searchOffUntil").SetValue(null, DateTime.MinValue);
+		F("_searchOffMinutes").SetValue(null, 0);
+		lock (sent) sent.Clear();
+		await GamerFarm.Core.SparePrices.PriceGameAsync(753, CancellationToken.None);
+		bool answeringWay = (GamerFarm.PriceBook.PausedUntil == null) && (Field<int>("_coolSeconds") == 0) && (Field<int>("_way") == 0)
+			&& (Field<int>("_searchDoubt") == 0) && (Ways() == "A") && (sent.Count == 1);
+		Check("market: a search 404 on the way that was answering still refuses searches without a pause", answeringWay, $"{Ways()}, pause {GamerFarm.PriceBook.PausedUntil}");
+
+		GamerFarm.Core.MarketQuote? second = await Listing(sack);
+		Check("market: a listing priceoverview is still answered after that 404 too",
+			(second?.Lowest == 123) && (GamerFarm.PriceBook.PausedUntil == null) && (Ways() == "AA") && (sent.Count == 2), $"{Ways()}, pause {GamerFarm.PriceBook.PausedUntil}");
+
+		// 3. A 404 on priceoverview itself is market-wide trouble: it still pauses every market request.
+		Fresh();
+		answer = r => IsSearch(r) ? Json(SearchPage) : Status(System.Net.HttpStatusCode.NotFound);
+		GamerFarm.Core.MarketQuote? gone = await Listing(sack);
+		bool trouble404 = (gone == null) && (GamerFarm.PriceBook.PausedUntil is { } until404) && (until404 > DateTime.UtcNow.AddSeconds(110))
+			&& (Field<int>("_coolSeconds") == 0) && (Ways() == "A") && (sent.Count == 1);
+		(string? held, bool heldSent) = await GamerFarm.PriceBook.MarketGetAsync(SearchPath, CancellationToken.None);
+		GamerFarm.Core.MarketQuote? heldQuote = await Listing(sack);
+		Check("market: a priceoverview 404 still pauses every market request, listings and searches alike",
+			trouble404 && (held == null) && !heldSent && (heldQuote == null) && (sent.Count == 1), $"{Ways()}, pause {GamerFarm.PriceBook.PausedUntil}");
+
+		// 4. So does a genuine 429, with the refusal ladder still starting at 90 seconds.
+		Fresh();
+		answer = r => IsSearch(r) ? Json(SearchPage) : Status(System.Net.HttpStatusCode.TooManyRequests);
+		GamerFarm.Core.MarketQuote? refused = await Listing(sack);
+		bool trouble429 = (refused == null) && (GamerFarm.PriceBook.PausedUntil is { } until429) && (until429 > DateTime.UtcNow.AddSeconds(85))
+			&& (Field<int>("_coolSeconds") == 90) && (Ways() == "AB") && (sent.Count == 2);
+		Check("market: a priceoverview 429 still pauses everything and starts the ladder at 90 seconds", trouble429,
+			$"{Ways()}, step {Field<int>("_coolSeconds")}s, pause {GamerFarm.PriceBook.PausedUntil}");
+	} finally {
+		GamerFarm.PriceBook.ForListing.Value = false;
+		GamerFarm.Core.SparePrices.Get = getBefore;
+		GamerFarm.Core.MarketQuotes.Reset();
+		OpenHost();
+		F("Http").SetValue(null, httpBefore);
+		F("HttpB").SetValue(null, httpBBefore);
+		gapP.SetValue(null, null);
+		F("_coolUntil").SetValue(null, DateTime.MinValue);
+		F("_coolSeconds").SetValue(null, 0);
+		F("_saidRefused").SetValue(null, false);
+		F("_searchOffUntil").SetValue(null, DateTime.MinValue);
+		F("_searchDoubt").SetValue(null, -1);
+		GamerFarm.Core.Limiters.Remember("market", DateTime.MinValue, 0);
+		GamerFarm.Config.Live.Global = liveBefore;
+		GamerFarm.Config.ConfigStore.UseRoot(realRoot);
+		try { Directory.Delete(tmpRoot, true); } catch (IOException) { }
+	}
+}
+
+// ── 2.0.6: the market's new search (rebuilt 2026-11-23) - saved answers, its JSON query, and a 404 that stops nothing ──
+{
+	string ms = Path.Combine(AppContext.BaseDirectory, "samples", "market-search");
+	string gameJson = File.ReadAllText(Path.Combine(ms, "actions-search-game-220-cards.json"));
+	string walkJson = File.ReadAllText(Path.Combine(ms, "actions-search-cheapest-cards.json"));
+	string skinJson = File.ReadAllText(Path.Combine(ms, "actions-search-730-skin.json"));
+	string ssrPage = File.ReadAllText(Path.Combine(ms, "search-753-page.html"));
+
+	// The page's JSON query for an address, decoded: what it asks Steam.
+	System.Text.Json.Nodes.JsonObject? Asked(string? action) {
+		if ((action == null) || !action.StartsWith(GamerFarm.Core.MarketSearch.Action, StringComparison.Ordinal)) return null;
+		var arr = System.Text.Json.Nodes.JsonNode.Parse(Uri.UnescapeDataString(action[GamerFarm.Core.MarketSearch.Action.Length..]))!.AsArray();
+		return arr.Count == 1 ? arr[0]!.AsObject() : null;
+	}
+	string Filters(System.Text.Json.Nodes.JsonObject? q) => q?["filters"]?.ToJsonString() ?? "";
+
+	var setQ = Asked(GamerFarm.Core.MarketSearch.ToAction(GamerFarm.Core.SetFinder.GamePage(220, 100)));
+	var walkQ = Asked(GamerFarm.Core.MarketSearch.ToAction(GamerFarm.Core.SetFinder.WalkPage(300)));
+	var wordsQ = Asked(GamerFarm.Core.MarketSearch.ToAction("/market/search?appid=730&q=AK-47%20Redline&start=0&count=100"));
+	Check("market search: a game's set page asks the new query - appid 753, Game app_220, normal trading cards, start, a hundred",
+		(setQ != null) && ((uint?) setQ["appid"] == 753) && (Filters(setQ) == """{"item_class":["item_class_2"],"cardborder":["cardborder_0"],"Game":["app_220"]}""")
+		&& ((int?) setQ["start"] == 100) && ((int?) setQ["count"] == 100) && (setQ["sort"] == null), setQ?.ToJsonString() ?? "null");
+	Check("market search: the cheapest-sets walk sorts by price, cheapest first (sort 3, direction 1)",
+		(walkQ != null) && ((int?) walkQ["sort"] == 3) && ((int?) walkQ["direction"] == 1) && ((int?) walkQ["start"] == 300) && !Filters(walkQ).Contains("Game"), walkQ?.ToJsonString() ?? "null");
+	Check("market search: words go in strQuery; the retired page and anything else aren't turned into a query",
+		(wordsQ != null) && ((string?) wordsQ["strQuery"] == "AK-47 Redline") && ((uint?) wordsQ["appid"] == 730)
+		&& (GamerFarm.Core.MarketSearch.ToAction("/market/search/render/?norender=1&appid=753") == null)
+		&& (GamerFarm.Core.MarketSearch.ToAction("/market/priceoverview/?appid=753&currency=1&market_hash_name=x") == null)
+		&& GamerFarm.Core.MarketSearch.IsSearch("/market/search/render/?norender=1") && GamerFarm.Core.MarketSearch.IsSearch(GamerFarm.Core.SetFinder.WalkPage(0))
+		&& !GamerFarm.Core.MarketSearch.IsSearch("/market/searchsuggestionsresults?q=x"), wordsQ?.ToJsonString() ?? "null");
+
+	// A saved answer (2026-11-30, signed out): Half-Life 2's eight normal cards, read back into the old search's shape.
+	string? game = GamerFarm.Core.MarketSearch.ToLegacy(gameJson);
+	var gamePage = game == null ? null : GamerFarm.PriceBook.ParseSearch(game);
+	var spare = GamerFarm.Core.SparePrices.ParseSearch(game);
+	System.Reflection.MethodInfo setCardM = typeof(GamerFarm.Core.LevelPlanner).GetMethod("SetCard", BindingFlags.NonPublic | BindingFlags.Static)!;
+	List<(string Hash, int Price, string Game)> setCards = [];
+	if (game != null) {
+		using var gd = System.Text.Json.JsonDocument.Parse(game);
+		foreach (var r in gd.RootElement.GetProperty("results").EnumerateArray()) {
+			if (setCardM.Invoke(null, [r, 220u]) is ValueTuple<string, int, string> c) setCards.Add(c);
+		}
+	}
+	Check("market search: a saved game page prices all eight cards in US cents ($0.15 is 15 - what priceoverview called its lowest)",
+		(gamePage is { Total: 8, Count: 8 } gp) && (gp.Prices.Count == 8) && gp.Prices.Contains(("220-City 17 Metrocop", 15)) && gp.Prices.Contains(("220-Alyx Vance", 12)),
+		game?[..Math.Min(200, game.Length)] ?? "null");
+	Check("market search: the spare items shortlist and the level planner read the same page (cards, kind and set)",
+		(spare != null) && (spare.Total == 8) && (spare.Rows["220-City 17 Metrocop"] is { Cents: 15, Kind: GamerFarm.Core.SpareKind.Card })
+		&& (setCards.Count == 8) && setCards.All(static c => c.Game == "Half-Life 2") && setCards.Contains(("220-Gordon Freeman", 13, "Half-Life 2")),
+		$"{spare?.Rows.Count} rows, {setCards.Count} set cards");
+
+	string? walk = GamerFarm.Core.MarketSearch.ToLegacy(walkJson);
+	var walkPage = walk == null ? null : GamerFarm.PriceBook.ParseSearch(walk);
+	Check("market search: the cheapest cards come a hundred to a page, 3 cents first, and the page says it holds a hundred",
+		(walkPage is { Count: 100, PageSize: 100 } wp) && (wp.Total > 100_000) && (wp.Prices[0].Cents == 3) && wp.Prices.All(static p => p.Cents >= 3),
+		walkPage is { } w ? $"{w.Count}/{w.PageSize}/{w.Total}" : "null");
+
+	// The search page itself (server-rendered): its first results sit in the page's own query cache.
+	string? fromPage = GamerFarm.Core.MarketSearch.ToLegacy(ssrPage);
+	var ssr = fromPage == null ? null : GamerFarm.PriceBook.ParseSearch(fromPage);
+	Check("market search: the saved search page's own results are read from its valve-ssr-data (a sack of gems at $0.65)",
+		(ssr is { Count: 30 } sp) && (sp.Total == 326882) && sp.Prices.Contains(("753-Sack of Gems", 65)), ssr is { } s0 ? $"{s0.Count}/{s0.Total}" : "null");
+
+	// A skin's search: every wear is ONE result, priced as a group - no single item's price comes from it.
+	string? skin = GamerFarm.Core.MarketSearch.ToLegacy(skinJson);
+	var skinPage = skin == null ? null : GamerFarm.PriceBook.ParseSearch(skin);
+	var skins = GamerFarm.PriceBook.NextAsk([(730u, "AK-47 | Redline (Field-Tested)"), (730u, "StatTrak™ AK-47 | Redline (Minimal Wear)")]);
+	Check("market search: a skin's grouped result prices nothing, and skins are asked one at a time (priceoverview)",
+		(skinPage is { Count: 1 } kp) && (kp.Prices.Count == 0) && (skins.Search == null) && (skins.Hash == "AK-47 | Redline (Field-Tested)")
+		&& (GamerFarm.PriceBook.RequestsFor([(730u, "AK-47 | Redline (Field-Tested)"), (730u, "StatTrak™ AK-47 | Redline (Minimal Wear)")]) == 2),
+		$"{skin} / {skins}");
+
+	Check("market search: an answer already in the old shape passes as it is; anything else isn't a search page",
+		(GamerFarm.Core.MarketSearch.ToLegacy("""{"success":true,"total_count":0,"results":[]}""") == """{"success":true,"total_count":0,"results":[]}""")
+		&& (GamerFarm.Core.MarketSearch.ToLegacy("""{"data":null}""") == null) && (GamerFarm.Core.MarketSearch.ToLegacy("<html><body>Sign in</body></html>") == null)
+		&& (GamerFarm.Core.MarketSearch.ToLegacy("""{"success":true,"lowest_price":"$1.23"}""") == null) && (GamerFarm.Core.MarketSearch.ToLegacy("") == null));
+
+	// Through the price book: the query goes to /market/actions with the page's own header, the answer is read, and a
+	// search 404 there stops searches only - the item's own priceoverview still answers.
+	const BindingFlags All = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
+	Type pb = typeof(GamerFarm.PriceBook);
+	FieldInfo F(string n) => pb.GetField(n, All)!;
+	string realRoot = GamerFarm.Config.ConfigStore.Root;
+	GamerFarm.Config.GlobalConfig liveBefore = GamerFarm.Config.Live.Global;
+	var getBefore = GamerFarm.Core.SparePrices.Get;
+	string tmpRoot = Path.Combine(Path.GetTempPath(), "nf-newsearch-" + Guid.NewGuid().ToString("N"));
+	PropertyInfo gapP = pb.GetProperty("GapForTests", All)!;
+	object httpBefore = F("Http").GetValue(null)!, httpBBefore = F("HttpB").GetValue(null)!;
+	string host = GamerFarm.Core.WebSession.Community.Host;
+	List<(string Path, string Query, string Header)> seen = [];
+	Func<HttpRequestMessage, HttpResponseMessage> answer = _ => new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+	FakePing Client() => new((request, _) => {
+		lock (seen) seen.Add((request.RequestUri!.AbsolutePath, request.RequestUri.Query,
+			request.Headers.TryGetValues("x-valve-request-type", out var h) ? string.Join(",", h) : ""));
+		return Task.FromResult(answer(request));
+	});
+	HttpResponseMessage Ok(string body) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(body) };
+	void Reset() {
+		((System.Collections.IDictionary) typeof(GamerFarm.Core.Limiters).GetField("WebBackoff", All)!.GetValue(null)!).Remove(host);
+		GamerFarm.Core.Limiters.Remember(host, DateTime.MinValue, 0);
+		F("_coolLoaded").SetValue(null, true);
+		F("_coolUntil").SetValue(null, DateTime.MinValue);
+		F("_coolSeconds").SetValue(null, 0);
+		F("_way").SetValue(null, 0);
+		F("_goodWay").SetValue(null, 0);
+		F("_refusedInRow").SetValue(null, 0);
+		F("_checkFirst").SetValue(null, false);
+		F("_searchOffUntil").SetValue(null, DateTime.MinValue);
+		F("_searchOffMinutes").SetValue(null, 0);
+		F("_searchDoubt").SetValue(null, -1);
+		F("_lastCall").SetValue(null, DateTime.MinValue);
+		((System.Collections.IDictionary) F("Suspects").GetValue(null)!).Clear();
+		GamerFarm.Core.SparePrices.Get = GamerFarm.PriceBook.MarketGetAsync;
+		GamerFarm.Core.MarketQuotes.Reset();
+		GamerFarm.Core.Limiters.Remember("market", DateTime.MinValue, 0);
+		lock (seen) seen.Clear();
+	}
+
+	try {
+		GamerFarm.Config.ConfigStore.UseRoot(tmpRoot);
+		GamerFarm.Config.Live.Global = new GamerFarm.Config.GlobalConfig { MarketGapSeconds = 8, WebRequestGapMs = 0 };
+		gapP.SetValue(null, 0d);
+		F("Http").SetValue(null, new HttpClient(Client()));
+		F("HttpB").SetValue(null, new HttpClient(Client()));
+
+		Reset();
+		answer = r => r.RequestUri!.AbsolutePath == "/market/actions" ? Ok(gameJson) : new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+		bool shortlisted = await GamerFarm.Core.SparePrices.PriceGameAsync(220, CancellationToken.None);
+		var asked = seen.Count == 1 ? Asked(seen[0].Path + seen[0].Query) : null;
+		Check("market search: a game's shortlist is one /market/actions query with the page's header, and prices its cards",
+			shortlisted && (seen.Count == 1) && (seen[0].Header == "queryAction") && (Filters(asked) == """{"Game":["app_220"]}""")
+			&& (GamerFarm.Core.SparePrices.Cached(220) is { } g220) && (g220.Items.Count == 8) && (g220.Items["220-Alyx Vance"].Cents == 12),
+			string.Join(" ", seen.Select(static s => s.Path + " " + s.Header)));
+
+		// The new search answering 404: searches refused, nothing paused - the sale's own price is still asked and answered.
+		Reset();
+		answer = r => r.RequestUri!.AbsolutePath == "/market/priceoverview/"
+			? Ok("""{"success":true,"lowest_price":"$0.07","median_price":"$0.06","volume":"9"}""")
+			: new HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+		bool searched = await GamerFarm.Core.SparePrices.PriceGameAsync(220, CancellationToken.None);
+		GamerFarm.PriceBook.ForListing.Value = true;
+		GamerFarm.Core.MarketQuote? quote;
+		try { quote = await GamerFarm.Core.MarketQuotes.FetchAsync("220-Alyx Vance", 1, CancellationToken.None); }
+		finally { GamerFarm.PriceBook.ForListing.Value = false; }
+		Check("market search: a 404 from the search doesn't stop priceoverview pricing - the item is still priced, nothing paused",
+			!searched && (quote?.Lowest == 7) && (GamerFarm.PriceBook.PausedUntil == null) && (seen.Count == 2)
+			&& (seen[0].Path == "/market/actions") && (seen[1].Path == "/market/priceoverview/"),
+			$"{quote?.Lowest} / {GamerFarm.PriceBook.PausedUntil} / {string.Join(" ", seen.Select(static s => s.Path))}");
+	} finally {
+		GamerFarm.PriceBook.ForListing.Value = false;
+		GamerFarm.Core.SparePrices.Get = getBefore;
+		GamerFarm.Core.MarketQuotes.Reset();
+		((System.Collections.IDictionary) typeof(GamerFarm.Core.Limiters).GetField("WebBackoff", All)!.GetValue(null)!).Remove(host);
+		F("Http").SetValue(null, httpBefore);
+		F("HttpB").SetValue(null, httpBBefore);
+		gapP.SetValue(null, null);
+		F("_coolUntil").SetValue(null, DateTime.MinValue);
+		F("_coolSeconds").SetValue(null, 0);
+		F("_searchOffUntil").SetValue(null, DateTime.MinValue);
+		F("_searchOffMinutes").SetValue(null, 0);
+		F("_searchDoubt").SetValue(null, -1);
+		GamerFarm.Core.Limiters.Remember("market", DateTime.MinValue, 0);
+		GamerFarm.Config.Live.Global = liveBefore;
+		GamerFarm.Config.ConfigStore.UseRoot(realRoot);
+		try { Directory.Delete(tmpRoot, true); } catch (IOException) { }
+	}
+}
+
 // ── market prices ask as "gamer.farm/<version>": the market answers 429 to the browser string every time ─────────
 {
 	var market = GamerFarm.Core.Browser.Market(TimeSpan.FromSeconds(5));
@@ -13970,11 +14409,11 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 			success = true, start = 0, pagesize = 10, total_count = stock.Count,
 			results = stock.Select(static h => new { hash_name = h, sell_listings = 5, sell_price = 12 })
 		}));
-	bool IsSearch(HttpRequestMessage r) => r.RequestUri!.AbsolutePath.StartsWith("/market/search/", StringComparison.Ordinal);
+	bool IsSearch(HttpRequestMessage r) => SteamSearch.IsSearch(r);
 	Func<char, HttpRequestMessage, HttpResponseMessage> answer = (_, r) => Price(r);
 	FakePing Way(char w) => new((request, _) => {
 		lock (sent) {
-			sent.Add((w, request.RequestUri!.AbsolutePath, Uri.UnescapeDataString(request.RequestUri.Query), DateTime.UtcNow, request.Headers.Accept.ToString(), request.Headers.UserAgent.ToString()));
+			sent.Add((w, SteamSearch.Path(request), Uri.UnescapeDataString(SteamSearch.Query(request)), DateTime.UtcNow, request.Headers.Accept.ToString(), request.Headers.UserAgent.ToString()));
 		}
 		return Task.FromResult(answer(w, request));
 	});
@@ -14071,7 +14510,7 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		bool firstDone = await PriceAll([.. stock.Select(static h => ((uint) 753, h))]);
 		Check("market ways: the first request after a pause is the first wanted item alone (priceoverview) - a real price, never a probe; then a search page",
 			firstDone && (sent.Count == 2) && (sent[0].Path == "/market/priceoverview/") && sent[0].Query.Contains($"7700-First{tag}", StringComparison.Ordinal)
-			&& sent[1].Path.StartsWith("/market/search/", StringComparison.Ordinal) && stock.All(h => Known(753, h) is not null),
+			&& sent[1].Path.StartsWith("/market/search", StringComparison.Ordinal) && stock.All(h => Known(753, h) is not null),
 			string.Join(" ", sent.Select(static s => s.Path)));
 
 		// 4. A search refused, then the single lookup after it answered the same way: it's the searches - priced one at a
@@ -14082,7 +14521,7 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		List<(uint, string)> cards = [.. Enumerable.Range(0, 4).Select(i => ((uint) 753, $"7800-Card{i}{tag} (Trading Card)"))];
 		lock (sent) sent.Clear();
 		bool fellBack = await PriceAll([.. cards]);
-		int searches = sent.Count(static s => s.Path.StartsWith("/market/search/", StringComparison.Ordinal)), singles = sent.Count(static s => s.Path == "/market/priceoverview/");
+		int searches = sent.Count(static s => s.Path.StartsWith("/market/search", StringComparison.Ordinal)), singles = sent.Count(static s => s.Path == "/market/priceoverview/");
 		Check("market ways: a search 429 followed by an answered single lookup - searches off, no pause; every item priced by itself",
 			fellBack && (searches == 1) && (singles == 4) && (sent[1].Path == "/market/priceoverview/") && (sent[1].Way == sent[0].Way) && GamerFarm.PriceBook.SearchOff
 			&& (GamerFarm.PriceBook.PausedUntil == null) && cards.All(c => Known(c.Item1, c.Item2) == 1.23m) && (Field<int>("_searchOffMinutes") == 30),
@@ -14100,7 +14539,7 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		lock (sent) sent.Clear();
 		await PriceAll([.. stock.Select(static h => ((uint) 753, h))]);
 		Check("market ways: searches are tried again once the time is up - answered, they're back in use",
-			(sent.Count == 1) && sent[0].Path.StartsWith("/market/search/", StringComparison.Ordinal) && !GamerFarm.PriceBook.SearchOff && (Field<int>("_searchOffMinutes") == 0),
+			(sent.Count == 1) && sent[0].Path.StartsWith("/market/search", StringComparison.Ordinal) && !GamerFarm.PriceBook.SearchOff && (Field<int>("_searchOffMinutes") == 0),
 			string.Join(" ", sent.Select(static s => s.Path)));
 
 		// Refused again and again: left alone longer each time.
@@ -14122,7 +14561,7 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		lock (sent) sent.Clear();
 		bool paused = !await PriceAll([.. late]);
 		string limitRun = string.Join(" ", sent.Select(static s => $"{s.Way}{s.Path}"));
-		bool limitTold = paused && (sent.Count == 2) && sent[0].Path.StartsWith("/market/search/", StringComparison.Ordinal) && (sent[1].Path == "/market/priceoverview/")
+		bool limitTold = paused && (sent.Count == 2) && sent[0].Path.StartsWith("/market/search", StringComparison.Ordinal) && (sent[1].Path == "/market/priceoverview/")
 			&& (sent[0].Way == 'A') && (sent[1].Way == 'A') && (Field<int>("_coolSeconds") == 90) && !GamerFarm.PriceBook.SearchOff && (Field<int>("_searchOffMinutes") == 0);
 		F("_coolUntil").SetValue(null, DateTime.MinValue);
 		answer = (_, r) => Price(r);
@@ -14133,7 +14572,7 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		Check("market ways: a search 429 followed by a refused single lookup - a pause after two requests, searches kept on",
 			limitTold, limitRun);
 		Check("market ways: ...and the pause's end asks one item the other way, then searches again",
-			resumed && (sent.Count == 2) && (sent[0].Path == "/market/priceoverview/") && (sent[0].Way == 'B') && sent[1].Path.StartsWith("/market/search/", StringComparison.Ordinal)
+			resumed && (sent.Count == 2) && (sent[0].Path == "/market/priceoverview/") && (sent[0].Way == 'B') && sent[1].Path.StartsWith("/market/search", StringComparison.Ordinal)
 			&& !GamerFarm.PriceBook.SearchOff && (GamerFarm.PriceBook.PausedUntil == null) && late.All(c => Known(c.Item1, c.Item2) is not null),
 			string.Join(" ", sent.Select(static s => $"{s.Way}{s.Path}")));
 
@@ -14453,10 +14892,10 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	List<string> asked = [];
 	HttpResponseMessage Json(string json) => new(System.Net.HttpStatusCode.OK) { Content = new StringContent(json) };
 	HttpResponseMessage Answer(HttpRequestMessage r) {
-		string path = r.RequestUri!.AbsolutePath;
-		string query = Uri.UnescapeDataString(r.RequestUri.Query);
-		lock (asked) asked.Add(path.StartsWith("/market/search/", StringComparison.Ordinal) ? "search" : query[(query.IndexOf("market_hash_name=", StringComparison.Ordinal) + 17)..]);
-		if (path.StartsWith("/market/search/", StringComparison.Ordinal)) {
+		string path = SteamSearch.Path(r);
+		string query = Uri.UnescapeDataString(SteamSearch.Query(r));
+		lock (asked) asked.Add(path.StartsWith("/market/search", StringComparison.Ordinal) ? "search" : query[(query.IndexOf("market_hash_name=", StringComparison.Ordinal) + 17)..]);
+		if (path.StartsWith("/market/search", StringComparison.Ordinal)) {
 			return Json(searchJson ?? """{"success":true,"pagesize":10,"total_count":0,"results":[]}""");
 		}
 		string hash = query[(query.IndexOf("market_hash_name=", StringComparison.Ordinal) + 17)..];
@@ -15914,6 +16353,90 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	Check("empty command: '!' alone, or '! status' with a space, says to type a command after the '!'",
 		(bang == "Type a command after the '!' - 'help' lists them.") && (spaced == bang), $"{bang} / {spaced}");
 	Check("empty command: '/' alone says the same with '/'", slash == "Type a command after the '/' - 'help' lists them.", slash);
+}
+
+// ── 2.0.7: a slow command's limit - given up with a warning, never held for ever - and a "still going" line meanwhile ──
+{
+	string realRoot = GamerFarm.Config.ConfigStore.Root;
+	string tmpRoot = Path.Combine(Path.GetTempPath(), "nf-slowlimit-" + Guid.NewGuid().ToString("N"));
+	Directory.CreateDirectory(Path.Combine(tmpRoot, "config"));
+	GamerFarm.Config.ConfigStore.UseRoot(tmpRoot);
+	TimeSpan everyWas = Commands.StillGoingEvery, letGoWas = Commands.LetGoAfter;
+
+	try {
+		var lim = new GamerFarm.Core.Bot("lima", new GamerFarm.Config.BotConfig());
+		long seq = Log.Recent(1).LastOrDefault()?.Seq ?? 0;
+
+		// Work that listens: stops at the limit, a warning in the log, and the reply says it was given up.
+		var limitWatch = System.Diagnostics.Stopwatch.StartNew();
+		string stopped = await Commands.SlowAsync(new Commands.Slow("testlimit", "working out what's spare", Key: "testlimit preview", Limit: TimeSpan.FromMilliseconds(300)), [lim],
+			static async _ => { await Task.Delay(Timeout.Infinite, Commands.SlowToken); return "never"; }, TimeSpan.FromSeconds(10));
+		limitWatch.Stop();
+		List<Log.Entry> limitSaid = [.. Log.Since(seq).Where(static e => e.Source == "lima")];
+		Check("2.0.7 slow limit: work that never ends is given up at its limit - the reply says so, at once",
+			stopped.StartsWith("lima: testlimit preview: given up after", StringComparison.Ordinal) && (limitWatch.Elapsed < TimeSpan.FromSeconds(5)), $"{stopped} ({limitWatch.ElapsedMilliseconds} ms)");
+		Check("2.0.7 slow limit: given up is a warning in the log, under the account, with no exception text",
+			limitSaid.Any(static e => (e.Level == "WARN") && e.Text.StartsWith("testlimit preview: given up after", StringComparison.Ordinal))
+			&& !limitSaid.Any(static e => e.Text.Contains("Exception", StringComparison.Ordinal) || e.Text.Contains("cancel", StringComparison.OrdinalIgnoreCase)),
+			string.Join(" / ", limitSaid.Select(static e => $"{e.Level} {e.Text}")));
+		string after = await Commands.SlowAsync(new Commands.Slow("testlimit", "working out what's spare", Key: "testlimit preview", Limit: TimeSpan.FromMinutes(5)), [lim],
+			static _ => Task.FromResult("lima: done this time"), TimeSpan.FromSeconds(5));
+		Check("2.0.7 slow limit: given up, the account isn't held - asking again starts it over", after == "lima: done this time", after);
+
+		// Work that won't listen: let go a little after the limit, all the same.
+		Commands.LetGoAfter = TimeSpan.FromMilliseconds(200);
+		TaskCompletionSource<string> deaf = new(TaskCreationOptions.RunContinuationsAsynchronously);
+		limitWatch.Restart();
+		string letGo = await Commands.SlowAsync(new Commands.Slow("testdeaf", "working out what it would sell", Key: "testdeaf preview", Limit: TimeSpan.FromMilliseconds(200)), [lim],
+			_ => deaf.Task, TimeSpan.FromSeconds(10));
+		Check("2.0.7 slow limit: work that doesn't stop when told is let go soon after - never waited on for ever",
+			letGo.StartsWith("lima: testdeaf preview: given up after", StringComparison.Ordinal) && (limitWatch.Elapsed < TimeSpan.FromSeconds(5)), $"{letGo} ({limitWatch.ElapsedMilliseconds} ms)");
+		deaf.SetException(new InvalidOperationException("late"));   // its end, after it was let go, is looked at - no lost task
+		string deafAgain = await Commands.SlowAsync(new Commands.Slow("testdeaf", "working out what it would sell", Key: "testdeaf preview"), [lim],
+			static _ => Task.FromResult("lima: fine"), TimeSpan.FromSeconds(5));
+		Check("2.0.7 slow limit: let go, the account isn't held either", deafAgain == "lima: fine", deafAgain);
+
+		// No limit: the token is never cancelled, and quick work answers as ever.
+		bool cancellable = true;
+		string plain = await Commands.SlowAsync(new Commands.Slow("testplain", "doing it"), [lim],
+			_ => { cancellable = Commands.SlowToken.CanBeCanceled; return Task.FromResult("lima: plain"); }, TimeSpan.FromSeconds(5));
+		Check("2.0.7 slow limit: a command without a limit has a token that never cancels", (plain == "lima: plain") && !cancellable, $"{plain} {cancellable}");
+
+		// Still going: a line every so often, with the time so far and the market lookups meanwhile, which stacks.
+		Commands.StillGoingEvery = TimeSpan.FromMilliseconds(100);
+		seq = Log.Recent(1).LastOrDefault()?.Seq ?? 0;
+		string going = await Commands.SlowAsync(new Commands.Slow("testgoing", "working out what's spare", Key: "testgoing preview"), [lim],
+			static async _ => { await Task.Delay(450); return "lima: took a while"; }, TimeSpan.FromSeconds(5));
+		List<Log.Entry> goingSaid = [.. Log.Since(seq).Where(static e => (e.Source == "lima") && e.Text.StartsWith("testgoing preview: still going · ", StringComparison.Ordinal))];
+		await Task.Delay(300);
+		int goingAfter = Log.Since(seq).Count(static e => (e.Source == "lima") && e.Text.StartsWith("testgoing preview: still going · ", StringComparison.Ordinal));
+		Check("2.0.7 still going: slow work says so in the log as it goes, with the market lookups meanwhile - and stops once done",
+			(going == "lima: took a while") && (goingSaid.Count >= 2) && goingSaid.All(static e => (e.Level == "INFO") && e.Text.EndsWith("market lookup(s) sent meanwhile", StringComparison.Ordinal))
+			&& (goingAfter == goingSaid.Count), string.Join(" / ", goingSaid.Select(static e => e.Text)) + $" (after: {goingAfter})");
+		Check("2.0.7 still going: the line stacks in the log views", goingSaid.Count > 0 && GamerFarm.Core.LogStack.KindOf(goingSaid[0]) == GamerFarm.Core.LogStack.Heartbeat);
+		Check("2.0.7 still going: every 3 minutes live, a preview given up after 30", (everyWas == TimeSpan.FromMinutes(3)) && (Commands.PreviewLimit == TimeSpan.FromMinutes(30))
+			&& (letGoWas == TimeSpan.FromMinutes(1)));
+	} finally {
+		Commands.StillGoingEvery = everyWas;
+		Commands.LetGoAfter = letGoWas;
+		GamerFarm.Config.ConfigStore.UseRoot(realRoot);
+		TestTemp.Gone(tmpRoot);
+	}
+}
+
+// ── 2.0.7: 'spare preview' and 'sell <account> preview' have the limit, and read its token ───────────────────────────
+{
+	string root = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "GamerFarm");
+	string spareCmd = File.ReadAllText(Path.Combine(root, "Commands.Spare.cs"));
+	string cmds = File.ReadAllText(Path.Combine(root, "Commands.cs"));
+	Check("2.0.7: 'spare preview' is given up at the preview limit, and its look stops on the token",
+		spareCmd.Contains("Key: \"spare preview\", Brief: SpareBrief, Limit: PreviewLimit), bots, static b => SpareRun.RunAsync(b, act: false, SlowToken)", StringComparison.Ordinal));
+	Check("2.0.7: 'sell preview' too - and only the preview: listing has no limit",
+		cmds.Contains("Key: \"sell \" + doing, Limit: doing == \"preview\" ? PreviewLimit : null);", StringComparison.Ordinal)
+		&& cmds.Contains("Seller.PlanAsync(bot, count, ct, read: i => inventory = i)", StringComparison.Ordinal)
+		&& cmds.Contains("buyer.WeighDearAsync(inventory, SlowToken)", StringComparison.Ordinal));
+	Check("2.0.7: the live look passes its account, so it says how far it is",
+		File.ReadAllText(Path.Combine(root, "Core", "SpareRun.cs")).Contains("(rules.Action is 0 or 1) || (GemsChoice(bot.Cfg) == 4), steam, ct, bot.Name)", StringComparison.Ordinal));
 }
 
 // ── slow commands answer at once, finish in the background, and aren't started twice ─────────────────────────────
@@ -20530,7 +21053,7 @@ if (GamerFarm.Core.SelfUpdate.Supported) {
 		var asked = new List<string>();
 		GamerFarm.Core.SparePrices.Get = (path, _) => { asked.Add(path); return Task.FromResult<(string?, bool)>((searchPage, true)); };
 		bool pricedOk = await GamerFarm.Core.SparePrices.PriceGameAsync(G, CancellationToken.None);
-		Check("prices: one search for the game, asked in US dollars - all it answers in", pricedOk && asked.Count == 1 && asked[0].Contains("tag_app_999990", StringComparison.Ordinal) && asked[0].Contains("currency=1&", StringComparison.Ordinal), string.Join(" ", asked));
+		Check("prices: one search for the game, asked in US dollars - all it answers in", pricedOk && asked.Count == 1 && asked[0].Contains("category_Game=app_999990", StringComparison.Ordinal) && !asked[0].Contains("currency=", StringComparison.Ordinal), string.Join(" ", asked));
 		Check("prices: the shortlist is never handed out as the account's price - nobody selling is, in any currency",
 			GamerFarm.Core.SparePrices.Of(scout, 3) == null && GamerFarm.Core.SparePrices.Of(items[4], 3)?.Cents == 0 && GamerFarm.Core.SparePrices.ShortlistCents(scout) == 12);
 		var packP = GamerFarm.Core.SparePrices.Pack(G);
@@ -24094,7 +24617,7 @@ if (GamerFarm.Core.SelfUpdate.Supported) {
 		var shineItem = new GamerFarm.Core.SpareItem(5001, 444410, GamerFarm.Core.SpareKind.Card, Shine, "The shine through darkness", true, true, 1, 2, 0);
 		bool shortlisted = await GamerFarm.Core.SparePrices.PriceGameAsync(444410, CancellationToken.None);
 		Check("wallet currency: a saved search asked for euros answers \"$0.39\" - read only as a US-dollar shortlist, never as euros or Canadian dollars",
-			shortlisted && mcAsked.All(static a => a.Contains("currency=1&", StringComparison.Ordinal)) && (GamerFarm.Core.SparePrices.ShortlistCents(shineItem) == 39)
+			shortlisted && mcAsked.All(static a => !a.Contains("currency=", StringComparison.Ordinal)) && (GamerFarm.Core.SparePrices.ShortlistCents(shineItem) == 39)
 			&& (GamerFarm.Core.SparePrices.Of(shineItem, Cad) == null) && (GamerFarm.Core.SparePrices.Of(shineItem, Eur) == null), string.Join(" ", mcAsked));
 		var shortOnly = GamerFarm.Core.Spare.Plan(new GamerFarm.Core.SpareInput {
 			Items = [shineItem, shineItem with { AssetId = 5002 }], Badges = new GamerFarm.Core.SpareBadges(new Dictionary<uint, int> { [444410] = 5 }, []),
@@ -25622,6 +26145,113 @@ await CommandSweep.RunAsync(Check);
 		&& lkJs.Contains("${esc(stateText(b))}</span></td>", StringComparison.Ordinal) && lkWeb.Contains("Until = StateTime.Until(b),", StringComparison.Ordinal));
 }
 
+// ── 2.0.7: a big inventory priced through a pretend market that answers like Steam's new search (100 a page, its own JSON),
+// a little slow per request: the look ends, every game's pages are read, it says how far it is as it goes, and it stops
+// when told. Live, 2026-11-30: the first 'spare preview' on 2.0.6 took 14 minutes behind the market's queue with nothing
+// in the log, and read as hung.
+{
+	string pgRealRoot = GamerFarm.Config.ConfigStore.Root;
+	string pgRoot = Path.Combine(Path.GetTempPath(), "nf-bigprice-" + Guid.NewGuid().ToString("N"));
+	Directory.CreateDirectory(Path.Combine(pgRoot, "config"));
+	TimeSpan pgEvery = GamerFarm.Core.SpareRun.ProgressEvery;
+
+	try {
+		GamerFarm.Config.ConfigStore.UseRoot(pgRoot);
+		DateTime pgNow = DateTime.UtcNow;
+		var pgAsked = new List<string>();
+		const int PgGames = 20, PgPerGame = 60, PgBigGame = 250;
+		const uint PgBase = 999770;
+		uint PgApp(int g) => PgBase + (uint) g;
+		int PgCount(uint app) => app == PgApp(0) ? PgBigGame : PgPerGame;
+		async Task<(string?, bool)> PgMarket(string path, CancellationToken ct) {
+			await Task.Delay(5, ct);
+			lock (pgAsked) pgAsked.Add(path);
+			string q = Uri.UnescapeDataString(path);
+			if (q.Contains("/market/search", StringComparison.Ordinal)) {
+				uint app = uint.Parse(q[(q.IndexOf("category_Game=app_", StringComparison.Ordinal) + 18)..].Split('&')[0], System.Globalization.CultureInfo.InvariantCulture);
+				int start = int.Parse(q[(q.IndexOf("&start=", StringComparison.Ordinal) + 7)..].Split('&')[0], System.Globalization.CultureInfo.InvariantCulture);
+				int total = PgCount(app);
+				var results = Enumerable.Range(start, Math.Max(0, Math.Min(100, total - start))).Select(n => new {
+					strHash = $"{app}-Card{n}", cSellOrders = 9, strMinSellSubtotal = $"$0.{5 + (n % 7):00}", eCurrency = 1
+				});
+				string answer = System.Text.Json.JsonSerializer.Serialize(new { data = new { start, total_count = total, results } });
+				return (GamerFarm.Core.MarketSearch.ToLegacy(answer), true);
+			}
+			return ("{\"success\":true,\"lowest_price\":\"$0.07\",\"volume\":\"16\",\"median_price\":\"$0.07\"}", true);
+		}
+		void PgFresh() {
+			GamerFarm.Core.SparePrices.Reset();   // puts the real market back - the pretend one goes in again every time
+			GamerFarm.Core.SparePrices.Get = PgMarket;
+		}
+		List<GamerFarm.Core.SpareItem> pgItems = [.. Enumerable.Range(0, PgGames).SelectMany(g => Enumerable.Range(0, PgCount(PgApp(g))).Select(n =>
+			new GamerFarm.Core.SpareItem((ulong) (500000 + (g * 1000) + n), PgApp(g), GamerFarm.Core.SpareKind.Card, $"{PgApp(g)}-Card{n}", $"Card{n}", true, true, 1, 2, 0)))];
+		var pgRules = new GamerFarm.Core.SpareRules { On = true, NewDays = 0, MaxPriceCents = 50, KeepCopies = 0 };
+		var pgBadges = new GamerFarm.Core.SpareBadges(Enumerable.Range(0, PgGames).ToDictionary(PgApp, static _ => 5), []);
+		GamerFarm.Core.SparePlan PgPlan() => GamerFarm.Core.Spare.Plan(new GamerFarm.Core.SpareInput {
+			Items = pgItems, Badges = pgBadges, Rules = pgRules, Received = _ => pgNow.AddDays(-30), Price = GamerFarm.Core.SpareRun.PriceFor(1, pgRules),
+			Currency = 1, Sack = GamerFarm.Core.SparePrices.Sack(1), GemValue = _ => 40, Now = DateTime.UtcNow });
+		List<string> PgProgress(long since) => [.. Log.Since(since).Where(static e => (e.Source == "pgtest") && (e.Level == "INFO")
+			&& e.Text.StartsWith("pricing spare items · ", StringComparison.Ordinal)).Select(static e => e.Text)];
+
+		PgFresh();
+		GamerFarm.Core.SpareRun.ProgressEvery = TimeSpan.Zero;
+		long pgSeq = Log.Recent(1).LastOrDefault()?.Seq ?? 0;
+		var pgWatch = System.Diagnostics.Stopwatch.StartNew();
+		var pgDone = await GamerFarm.Core.SpareRun.PriceAsync(PgPlan, pgItems, pgRules, 1, 20, false, true, new FakeSpareSteam(), CancellationToken.None, "pgtest")
+			.WaitAsync(TimeSpan.FromSeconds(60));
+		pgWatch.Stop();
+		List<string> pgLines = PgProgress(pgSeq);
+		int pgSearches = pgAsked.Count(static a => a.Contains("/market/search", StringComparison.Ordinal));
+		Check("2.0.7 big inventory, new search: 1,390 items over 20 games - the look ends, each game read to its last page (19 one-page games + 3 pages), none left unpriced",
+			(pgSearches == (PgGames - 1) + 3) && Enumerable.Range(0, PgGames).All(g => GamerFarm.Core.SparePrices.Cached(PgApp(g)) is { } c && (c.Items.Count == PgCount(PgApp(g))))
+			&& (pgDone.Count(GamerFarm.Core.SpareVerdict.Unpriced) == 0) && (pgWatch.Elapsed < TimeSpan.FromSeconds(30)),
+			$"searches {pgSearches}, unpriced {pgDone.Count(GamerFarm.Core.SpareVerdict.Unpriced)}, {pgWatch.ElapsedMilliseconds} ms");
+		static (int Done, int Of) PgNumbers(string line) {
+			string[] w = line["pricing spare items · ".Length..].Split(' ');
+			return (int.Parse(w[0], System.Globalization.CultureInfo.InvariantCulture), int.Parse(w[3], System.Globalization.CultureInfo.InvariantCulture));
+		}
+		List<(int Done, int Of)> pgSteps = [.. pgLines.Select(PgNumbers)];
+		Check("2.0.7 big inventory: the look says how far it is as it goes - counting up, always short of the end, never the last one",
+			(pgSteps.Count >= PgGames - 1) && pgSteps.Zip(pgSteps.Skip(1)).All(static p => p.Second.Done == p.First.Done + 1) && pgSteps.All(static p => p.Done < p.Of)
+			&& (pgSteps[0].Done == 1), string.Join(" | ", pgLines.Take(4)) + $" ... ({pgLines.Count})");
+		Check("2.0.7 big inventory: the progress line stacks in the log views like the other 'still' lines",
+			GamerFarm.Core.LogStack.KindOf(new GamerFarm.Core.Said("pricing spare items · {0} of about {1} lookups done", 3, 20)) == GamerFarm.Core.LogStack.Heartbeat);
+
+		// Not said at all without an account (the checks', the background's own callers), nor faster than once a minute live.
+		PgFresh();
+		pgAsked.Clear();
+		pgSeq = Log.Recent(1).LastOrDefault()?.Seq ?? 0;
+		await GamerFarm.Core.SpareRun.PriceAsync(PgPlan, pgItems, pgRules, 1, 20, false, true, new FakeSpareSteam(), CancellationToken.None);
+		PgFresh();
+		GamerFarm.Core.SpareRun.ProgressEvery = pgEvery;
+		await GamerFarm.Core.SpareRun.PriceAsync(PgPlan, pgItems, pgRules, 1, 20, false, true, new FakeSpareSteam(), CancellationToken.None, "pgtest");
+		Check("2.0.7 big inventory: no progress lines without an account, and a look under a minute says none",
+			(PgProgress(pgSeq).Count == 0) && (pgEvery == TimeSpan.FromMinutes(1)) && (pgAsked.Count(static a => a.Contains("/market/search", StringComparison.Ordinal)) == 2 * 22),
+			$"{PgProgress(pgSeq).Count} lines, {pgAsked.Count} asked");
+
+		// Told to stop (the preview's limit), it stops: the market's queue and its pages are cancelled, not waited out.
+		PgFresh();
+		pgAsked.Clear();
+		using (CancellationTokenSource pgStop = new(TimeSpan.FromMilliseconds(60))) {
+			bool pgCancelled = false;
+			var pgStopWatch = System.Diagnostics.Stopwatch.StartNew();
+			try {
+				await GamerFarm.Core.SpareRun.PriceAsync(PgPlan, pgItems, pgRules, 1, 20, false, true, new FakeSpareSteam(), pgStop.Token).WaitAsync(TimeSpan.FromSeconds(10));
+			} catch (OperationCanceledException) {
+				pgCancelled = true;
+			}
+			Check("2.0.7 big inventory: a look told to stop partway stops at once, before the rest of its lookups",
+				pgCancelled && (pgStopWatch.Elapsed < TimeSpan.FromSeconds(5)) && (pgAsked.Count < 22), $"{pgCancelled} {pgStopWatch.ElapsedMilliseconds} ms, {pgAsked.Count} asked");
+		}
+	} finally {
+		GamerFarm.Core.SpareRun.ProgressEvery = pgEvery;
+		GamerFarm.Core.SparePrices.Reset();
+		GamerFarm.Core.WalletRate.Reset();
+		GamerFarm.Config.ConfigStore.UseRoot(pgRealRoot);
+		TestTemp.Gone(pgRoot);
+	}
+}
+
 // ── 1.8.1: spare items say only what they do, every action logged, booster settings, points preview, wake chip, market pace ──
 {
 	string svSrc = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "GamerFarm");
@@ -25749,8 +26379,8 @@ await CommandSweep.RunAsync(Check);
 		GamerFarm.Core.SparePrices.Get = (path, _) => {
 			lock (asked) asked.Add(path);
 			string q = Uri.UnescapeDataString(path);
-			if (q.Contains("/market/search/", StringComparison.Ordinal)) {
-				uint app = uint.Parse(q[(q.IndexOf("tag_app_", StringComparison.Ordinal) + 8)..].Split('&')[0], System.Globalization.CultureInfo.InvariantCulture);
+			if (q.Contains("/market/search", StringComparison.Ordinal)) {
+				uint app = uint.Parse(q[(q.IndexOf("category_Game=app_", StringComparison.Ordinal) + 18)..].Split('&')[0], System.Globalization.CultureInfo.InvariantCulture);
 				var rows = Enumerable.Range(0, 12).Select(n => new { hash_name = $"{app}-Card{n}", sell_listings = 20, sell_price = UsdOf($"Card{n}") });
 				return Task.FromResult<(string?, bool)>((System.Text.Json.JsonSerializer.Serialize(new { success = true, start = 0, pagesize = 100, total_count = 12, results = rows }), true));
 			}
@@ -25770,7 +26400,7 @@ await CommandSweep.RunAsync(Check);
 			Items = big, Badges = bigBadges, Rules = bigRules, Received = _ => svNow.AddDays(-30), Price = GamerFarm.Core.SpareRun.PriceFor(Cad, bigRules),
 			Currency = Cad, Sack = GamerFarm.Core.SparePrices.Sack(Cad), GemValue = _ => 40, Now = DateTime.UtcNow });
 		var bigPlan = await GamerFarm.Core.SpareRun.PriceAsync(BigPlan, big, bigRules, Cad, 60, false, true, new FakeSpareSteam(), CancellationToken.None);
-		int searches = asked.Count(static a => a.Contains("/market/search/", StringComparison.Ordinal));
+		int searches = asked.Count(static a => a.Contains("/market/search", StringComparison.Ordinal));
 		int singles = asked.Count(static a => a.Contains("/market/priceoverview/", StringComparison.Ordinal) && !a.Contains("Sack", StringComparison.Ordinal));
 		Check("market in Canadian dollars: 720 spare items decided from 3 search pages and a few single lookups for the rate - not 720 lookups",
 			(searches == 3) && (singles <= GamerFarm.Core.WalletRate.SamplesNeeded + 1) && (bigPlan.Count(GamerFarm.Core.SpareVerdict.Gems) + bigPlan.Count(GamerFarm.Core.SpareVerdict.Sell) == 720)
@@ -25782,6 +26412,7 @@ await CommandSweep.RunAsync(Check);
 			(learned is double l1) && (Math.Abs(l1 - 1.4) < 0.05) && (GamerFarm.Core.WalletRate.Learned(Cad, DateTime.UtcNow) == learned)
 			&& !GamerFarm.Core.WalletRate.NeedsSamples(Cad, DateTime.UtcNow) && GamerFarm.Core.WalletRate.NeedsSamples(Cad, DateTime.UtcNow.AddHours(25))
 			&& !GamerFarm.Core.WalletRate.NeedsSamples(1, DateTime.UtcNow), $"{learned}");
+
 		Check("market in Canadian dollars: the rate is the median - one odd item doesn't move it", GamerFarm.Core.WalletRate.Learned(Cad, DateTime.UtcNow) is double
 			&& (new Func<bool>(() => {
 				GamerFarm.Core.WalletRate.Observe(77, "1-a", 10, 14, DateTime.UtcNow);
@@ -25990,7 +26621,7 @@ await CommandSweep.RunAsync(Check);
 		GamerFarm.Core.SparePrices.Get = (path, _) => {
 			lock (spAsked) spAsked.Add(path);
 			string q = Uri.UnescapeDataString(path);
-			if (q.Contains("/market/search/", StringComparison.Ordinal)) {
+			if (q.Contains("/market/search", StringComparison.Ordinal)) {
 				int start = int.Parse(q[(q.IndexOf("&start=", StringComparison.Ordinal) + 7)..].Split('&')[0], System.Globalization.CultureInfo.InvariantCulture);
 				var rows = spOnPages.Skip(start).Take(10).Select(n => new { hash_name = $"{SpG}-{n}", sell_listings = n == "Card11" ? 0 : 20, sell_price = n == "Card11" ? 0 : 10 });
 				return Task.FromResult<(string?, bool)>((System.Text.Json.JsonSerializer.Serialize(new { success = true, start, pagesize = 10, total_count = 15, results = rows }), true));
@@ -26008,7 +26639,7 @@ await CommandSweep.RunAsync(Check);
 			Currency = SpCad, GemValue = _ => 1, Now = DateTime.UtcNow });
 
 		Check("market search: every page asked", await GamerFarm.Core.SparePrices.PriceGameAsync(SpG, CancellationToken.None)
-			&& spAsked.Count(static a => a.Contains("/market/search/", StringComparison.Ordinal)) >= 2, string.Join(" ", spAsked));
+			&& spAsked.Count(static a => a.Contains("/market/search", StringComparison.Ordinal)) >= 2, string.Join(" ", spAsked));
 		var spGone = spItems.Single(static i => i.Name == "Gone");
 		var spZero = spItems.Single(static i => i.Name == "Card11");
 		var spSalt = spItems.Single(static i => i.Name == "Salt & Pepper");
@@ -33814,17 +34445,17 @@ static class SetFinderChecks {
 			}
 			var walker = new GamerFarm.Core.SetFinder(State("walk"), big.Get);
 			var first = await walker.BatchAsync(t0, CancellationToken.None);
-			List<int> starts = [.. big.Asked.Where(static a => !a.Contains("tag_app_", StringComparison.Ordinal)).Select(FakeSetMarket.Start)];
+			List<int> starts = [.. big.Asked.Where(static a => !a.Contains("category_Game=app_", StringComparison.Ordinal)).Select(FakeSetMarket.Start)];
 			Check("set finder: with no list yet, a batch walks a page or two of the cheapest cards, paging by what came back, cheapest first",
 				(first.Pages == GamerFarm.Core.SetFinder.PagesABatch) && (first.Sets == 0) && starts.SequenceEqual(Enumerable.Range(0, GamerFarm.Core.SetFinder.PagesABatch).Select(static i => i * 10))
-				&& big.Asked.All(static a => a.Contains("sort_column=price&sort_dir=asc", StringComparison.Ordinal) || a.Contains("tag_app_", StringComparison.Ordinal))
-				&& big.Asked.All(static a => a.Contains("currency=1", StringComparison.Ordinal) && a.Contains("cardborder_0", StringComparison.Ordinal)),
+				&& big.Asked.All(static a => a.Contains(GamerFarm.Core.MarketSearch.CheapestFirst, StringComparison.Ordinal) || a.Contains("category_Game=app_", StringComparison.Ordinal))
+				&& big.Asked.All(static a => !a.Contains("currency=", StringComparison.Ordinal) && a.Contains("cardborder_0", StringComparison.Ordinal)),
 				string.Join(",", starts));
 			big.Asked.Clear();
 			var second = await walker.BatchAsync(t0.AddMinutes(20), CancellationToken.None);
-			int next = big.Asked.Where(static a => !a.Contains("tag_app_", StringComparison.Ordinal)).Select(FakeSetMarket.Start).First();
+			int next = big.Asked.Where(static a => !a.Contains("category_Game=app_", StringComparison.Ordinal)).Select(FakeSetMarket.Start).First();
 			Check("set finder: the next batch reads the games it saw whole first, with the game's own search - then walks on where it stopped",
-				(second.Sets == 4) && big.Asked.Take(4).All(static a => a.Contains("tag_app_", StringComparison.Ordinal)) && (next == GamerFarm.Core.SetFinder.PagesABatch * 10),
+				(second.Sets == 4) && big.Asked.Take(4).All(static a => a.Contains("category_Game=app_", StringComparison.Ordinal)) && (next == GamerFarm.Core.SetFinder.PagesABatch * 10),
 				$"{second}; next page at {next}");
 
 			// The market says slow down: the batch stops at once, and the next goes on from the same place.
@@ -33836,7 +34467,7 @@ static class SetFinderChecks {
 			big.FailFrom = null;
 			big.Asked.Clear();
 			await walker.BatchAsync(t0.AddMinutes(60), CancellationToken.None);
-			int resumed = big.Asked.Where(static a => !a.Contains("tag_app_", StringComparison.Ordinal)).Select(FakeSetMarket.Start).First();
+			int resumed = big.Asked.Where(static a => !a.Contains("category_Game=app_", StringComparison.Ordinal)).Select(FakeSetMarket.Start).First();
 			Check("set finder: the market not answering ends the batch at once - nothing more asked - and the next batch goes on from there",
 				slowed.Stopped && (slowed.Pages == 0) && (slowed.Sets == 1) && (askedWhileSlow == 2) && (resumed == afterSlow), $"{slowed} asked {askedWhileSlow} walked {afterSlow} resumed {resumed}");
 
@@ -33856,7 +34487,7 @@ static class SetFinderChecks {
 			int walkedToday = daily.Covered(t0.AddHours(1)).Walked;
 			huge.Asked.Clear();
 			await daily.BatchAsync(t0.AddDays(1), CancellationToken.None);
-			int firstWalk = huge.Asked.Where(static a => !a.Contains("tag_app_", StringComparison.Ordinal)).Select(FakeSetMarket.Start).First();
+			int firstWalk = huge.Asked.Where(static a => !a.Contains("category_Game=app_", StringComparison.Ordinal)).Select(FakeSetMarket.Start).First();
 			Check("set finder: the walk - a slow extra now - reads at most the day's cards a day, then only sets until tomorrow - and a new day walks from the top again",
 				(capped.Pages == 0) && (walkedToday == GamerFarm.Core.SetFinder.DailyCards) && (GamerFarm.Core.SetFinder.DailyCards == 600) && (batches < 100) && (firstWalk == 0),
 				$"{capped} after {batches} batches, walked {walkedToday}, then {firstWalk}");
@@ -33945,7 +34576,7 @@ static class SetFinderChecks {
 				(took == 1) && (merged.Known(tm).Count == 0) && merged.ToFill(tm).SequenceEqual([777u]), $"{took} {string.Join(",", merged.ToFill(tm))}");
 			await merged.BatchAsync(tm, CancellationToken.None);
 			Check("set finder: read on the real market, the outside set is known at the market's price, not the one it was said to cost",
-				merged.Known(tm).SingleOrDefault() is { App: 777, UsdCents: 30 } && (outside.Asked.Count(static a => a.Contains("tag_app_777", StringComparison.Ordinal)) == 1),
+				merged.Known(tm).SingleOrDefault() is { App: 777, UsdCents: 30 } && (outside.Asked.Count(static a => a.Contains("category_Game=app_777", StringComparison.Ordinal)) == 1),
 				string.Join(",", merged.Known(tm).Select(static k => $"{k.App}:{k.UsdCents}")));
 
 			// 1.8.3: one another copy read within the last 20 hours is known as it is - not read again by every copy.
@@ -33955,7 +34586,7 @@ static class SetFinderChecks {
 			await fresh2.BatchAsync(tm, CancellationToken.None);
 			Check("set finder: an outside set read within 20 hours is known at its price, not read again, and never sent back as this copy's own",
 				(took2 == 1) && fresh2.Known(tm).SingleOrDefault() is { App: 777, UsdCents: 30 } && !fresh2.ToFill(tm).Contains(777u)
-				&& !outside.Asked.Skip(askedBefore).Any(static a => a.Contains("tag_app_777", StringComparison.Ordinal))
+				&& !outside.Asked.Skip(askedBefore).Any(static a => a.Contains("category_Game=app_777", StringComparison.Ordinal))
 				&& (fresh2.Records(tm, own: true).Count == 0) && (fresh2.Records(tm).Count == 1),
 				string.Join(",", fresh2.Known(tm).Select(static k => $"{k.App}:{k.UsdCents}")));
 
@@ -34306,7 +34937,7 @@ sealed class FakeSetMarket {
 		}
 
 		int start = Start(path);
-		var game = System.Text.RegularExpressions.Regex.Match(path, @"tag_app_(\d+)");
+		var game = System.Text.RegularExpressions.Regex.Match(path, @"category_Game=app_(\d+)");
 		List<(string Hash, string Game, int Price, int Listings, bool Walk)> all;
 		int extras = 0;
 
@@ -37491,7 +38122,7 @@ static class QuickSetsChecks {
 
 		try {
 			DateTime t0 = new(2026, 10, 19, 0, 30, 0, DateTimeKind.Utc);
-			int Fills(FakeSetMarket m) => m.Asked.Count(static a => a.Contains("tag_app_", StringComparison.Ordinal));
+			int Fills(FakeSetMarket m) => m.Asked.Count(static a => a.Contains("category_Game=app_", StringComparison.Ordinal));
 
 			// ── the cheapest lists' games read whole, fast: one request a set ──
 			var seeded = new FakeSetMarket();
@@ -37504,8 +38135,8 @@ static class QuickSetsChecks {
 			var quick = new GamerFarm.Core.SetFinder(State("quick"), seeded.Get);
 			quick.Seed(list, t0);
 			var first = await quick.BatchAsync(t0, CancellationToken.None);
-			List<uint> read = [.. seeded.Asked.Where(static a => a.Contains("tag_app_", StringComparison.Ordinal))
-				.Select(static a => uint.Parse(System.Text.RegularExpressions.Regex.Match(a, @"tag_app_(\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))];
+			List<uint> read = [.. seeded.Asked.Where(static a => a.Contains("category_Game=app_", StringComparison.Ordinal))
+				.Select(static a => uint.Parse(System.Text.RegularExpressions.Regex.Match(a, @"category_Game=app_(\d+)").Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture))];
 			Check("quick sets: a batch reads the list's cheapest games whole, in the list's order - one request a set, up to the batch's requests",
 				(first.Sets == GamerFarm.Core.SetFinder.RequestsABatch - GamerFarm.Core.SetFinder.PagesABatch) && read.SequenceEqual(list.Take(first.Sets))
 				&& (first.Requests <= GamerFarm.Core.SetFinder.RequestsABatch) && first.More && (quick.Known(t0).Count == first.Sets),
@@ -42073,4 +42704,32 @@ static class SignInLinkChecks {
 			}
 		}
 	}
+}
+
+/// <summary>
+/// 2.0.6: a market request as the search page address it was written as. The price book asks a search through the new
+/// page's own query (/market/actions?q=Search&amp;qp=[...]); the pretend markets read it back as
+/// /market/search?appid=..&amp;category_..=..&amp;q=..&amp;sort=..&amp;dir=..&amp;start=..&amp;count=.. - anything else as it is.
+/// </summary>
+static class SteamSearch {
+	public static string PathAndQuery(HttpRequestMessage r) => PathAndQuery(r.RequestUri!);
+
+	public static string PathAndQuery(Uri u) {
+		string pq = u.PathAndQuery;
+		if (!pq.StartsWith(GamerFarm.Core.MarketSearch.Action, StringComparison.Ordinal)) return pq;
+		var q = System.Text.Json.Nodes.JsonNode.Parse(Uri.UnescapeDataString(pq[GamerFarm.Core.MarketSearch.Action.Length..]))![0]!;
+		var sb = new System.Text.StringBuilder("/market/search?appid=" + (uint) q["appid"]!);
+		foreach (var f in q["filters"]!.AsObject()) foreach (var t in f.Value!.AsArray()) sb.Append($"&category_{f.Key}={Uri.EscapeDataString((string) t!)}");
+		if ((string?) q["strQuery"] is { } w) sb.Append("&q=" + Uri.EscapeDataString(w));
+		if (q["sort"] is { } so) sb.Append($"&sort={(int) so}");
+		if (q["direction"] is { } d) sb.Append($"&dir={(int) d}");
+		sb.Append($"&start={(int) q["start"]!}&count={(int) q["count"]!}");
+		return sb.ToString();
+	}
+
+	public static string Path(HttpRequestMessage r) { string p = PathAndQuery(r); int i = p.IndexOf('?'); return i < 0 ? p : p[..i]; }
+
+	public static string Query(HttpRequestMessage r) { string p = PathAndQuery(r); int i = p.IndexOf('?'); return i < 0 ? "" : p[i..]; }
+
+	public static bool IsSearch(HttpRequestMessage r) => PathAndQuery(r).StartsWith("/market/search", StringComparison.Ordinal);
 }
