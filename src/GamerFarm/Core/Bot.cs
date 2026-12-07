@@ -3735,6 +3735,13 @@ public sealed class Bot : IAsyncDisposable {
 
 	// ── what the account is "playing" ───────────────────────────────────────
 	/// <summary>
+	/// A human-mode account plays ONE thing at a time - day, night, card farming, whatever asked. Several games running at
+	/// once is the idler's fingerprint, invisible or not: Steam records the sessions all the same. The first one asked for
+	/// is the one that plays. Every caller already sends one game on a human-mode account; this is the backstop.
+	/// </summary>
+	internal static List<uint> OneAtATime(bool humanMode, List<uint> apps) => humanMode && (apps.Count > 1) ? [apps[0]] : apps;
+
+	/// <summary>
 	/// Set what Steam thinks this account is playing.
 	///
 	/// With a custom name, a non-Steam SHORTCUT entry carrying that name goes FIRST and the real appIDs follow.
@@ -3770,7 +3777,7 @@ public sealed class Bot : IAsyncDisposable {
 		}
 
 		string label = overrideName ?? CustomName;
-		List<uint> apps = appIds.Distinct().Where(static a => a != 0).ToList();
+		List<uint> apps = OneAtATime(Cfg.LegitMode, appIds.Distinct().Where(static a => a != 0).ToList());
 		PlayingApps = apps;
 
 		// A re-assert that changes nothing is NOT free.
