@@ -2530,7 +2530,6 @@
     "{0}: couldn't ask Steam to lend another family member's copy ({1}) - left out for now": "{0}: konnte Steam nicht bitten, die Kopie eines anderen Familienmitglieds zu leihen ({1}) - vorerst ausgelassen",
     "{0}: {1}'s copy is in use - borrowing {2}'s free copy (already set that way)": "{0}: die Kopie von {1} ist belegt - leiht die freie Kopie von {2} (war schon so eingestellt)",
     "another family member": "einem anderen Familienmitglied",
-    "{0} left out - Steam plays {1} at once": "{0} ausgelassen - Steam spielt {1} gleichzeitig",
     "{0} left out - someone in your Steam Family just stopped playing it (back at {1})": "{0} ausgelassen - jemand aus deiner Steam-Familie hat gerade aufgehört, es zu spielen (wieder dabei um {1})",
     "{0} left out - someone in your Steam Family is playing it (back {1} min after they stop)": "{0} ausgelassen - jemand aus deiner Steam-Familie spielt es (wieder dabei {1} Min. nachdem er aufhört)",
     "{0}: {1}'s copy is in use - borrowing {2}'s free copy instead": "{0}: die Kopie von {1} ist belegt - leiht stattdessen die freie Kopie von {2}",
@@ -3492,7 +3491,32 @@
     "card swap for an add-on · confirm the offer to {0} from Steam's email": "Kartentausch für ein Add-on · bestätige das Angebot an {0} über die E-Mail von Steam",
     "Steam didn't say what's on the offer": "Steam hat nicht gesagt, was im Angebot ist",
     "card swap for an add-on · confirm the offer to {0} in the Steam app": "Kartentausch für ein Add-on · bestätige das Angebot an {0} in der Steam-App",
-    "card swap for an add-on · offer to {0} left for you to confirm in the Steam app · {1}": "Kartentausch für ein Add-on · das Angebot an {0} wartet darauf, dass du es in der Steam-App bestätigst · {1}"
+    "card swap for an add-on · offer to {0} left for you to confirm in the Steam app · {1}": "Kartentausch für ein Add-on · das Angebot an {0} wartet darauf, dass du es in der Steam-App bestätigst · {1}",
+    "an add-on is allowed to send trade offers only at this PC - in the gamer.farm window or its console, or the dashboard opened on this PC (or signed in with its password)": "ein Add-on darf nur an diesem PC Handelsangebote senden - im gamer.farm-Fenster oder seiner Konsole oder im Dashboard, das auf diesem PC geöffnet ist (oder mit seinem Passwort angemeldet)",
+    "'addons install {0} confirm' installs it all the same": "'addons install {0} confirm' installiert es trotzdem",
+    "add-on {0} sent a trade offer from {1}, which is in human mode · to {2} · {3} card(s) each way": "Add-on {0} hat ein Handelsangebot von {1} gesendet, das im Menschenmodus ist · an {2} · {3} Karte(n) in jede Richtung",
+    "there's no add-on called '{0}' - 'plugins' lists them": "es gibt kein Add-on namens '{0}' - 'plugins' listet sie auf",
+    "couldn't read {0}'s file": "die Datei von {0} konnte nicht gelesen werden",
+    "{0} may send trade offers by itself now, from human-mode accounts too": "{0} darf jetzt von selbst Handelsangebote senden, auch von Konten im Menschenmodus",
+    "{0} doesn't send trade offers that gamer.farm can see - said yes all the same": "{0} sendet keine Handelsangebote, die gamer.farm sehen kann - trotzdem zugestimmt",
+    "add-on {0} can send trade offers by itself, from human-mode accounts too - it sends none until you say yes on the dashboard's Plugins page, or with 'plugins confirm {0}' at this PC": "Add-on {0} kann von selbst Handelsangebote senden, auch von Konten im Menschenmodus - es sendet keine, bis du auf der Plugins-Seite im Dashboard zustimmst oder an diesem PC mit 'plugins confirm {0}'",
+    "add-on {0} may send trade offers by itself now, from human-mode accounts too - you said yes": "Add-on {0} darf jetzt von selbst Handelsangebote senden, auch von Konten im Menschenmodus - du hast zugestimmt",
+    "Add-on {0} can send trade offers by itself, from human-mode accounts too. It sends none until you say yes.": "Add-on {0} kann von selbst Handelsangebote senden, auch von Konten im Menschenmodus. Es sendet keine, bis du zustimmst.",
+    "Review": "Ansehen",
+    "Let {0} send trade offers?": "{0} Handelsangebote senden lassen?",
+    "{0} can send trade offers from your accounts by itself, including accounts in human mode, which makes them act less like a person and can put them at risk. Enable it anyway?": "{0} kann von selbst Handelsangebote von deinen Konten senden, auch von Konten im Menschenmodus. Dadurch wirken sie weniger wie ein Mensch, und das kann sie gefährden. Trotzdem einschalten?",
+    "Enable": "Einschalten",
+    "It can send trade offers by itself, and sends none until you say yes.": "Es kann von selbst Handelsangebote senden und sendet keine, bis du zustimmst.",
+    "it has anti-cheat - its achievements are left alone": "es hat Anti-Cheat - seine Erfolge bleiben unangetastet",
+    "an online game (free to play, an MMO, in-game shop or a publisher account) - its achievements are left alone": "ein Online-Spiel (Free-to-Play, ein MMO, Ingame-Shop oder ein Publisher-Konto) - seine Erfolge bleiben unangetastet",
+    "it has multiplayer or co-op - its achievements are left alone": "es hat Mehrspieler oder Koop - seine Erfolge bleiben unangetastet",
+    "borrowed from your Steam Family - achievements only in games this account owns": "aus deiner Steam-Familie geliehen - Erfolge nur in Spielen, die diesem Konto gehören",
+    "waiting for this account's library": "wartet auf die Bibliothek dieses Kontos",
+    "{0}: nothing unlocked - {1}": "{0}: nichts freigeschaltet - {1}",
+    "achievements: leaving {0} alone - {1}": "Erfolge: {0} bleibt unangetastet - {1}",
+    "leaving {0} alone - {1}": "{0} bleibt unangetastet - {1}",
+    "{0} game(s) left alone - online, anti-cheat or borrowed from the family": "{0} Spiel(e) unangetastet - online, Anti-Cheat oder aus der Familie geliehen",
+    "{0} left out - human mode idles one game at a time": "{0} ausgelassen - der Menschmodus idlet ein Spiel nach dem anderen"
   },
   "settings": {
     "BackupToTelegram": {
@@ -3805,7 +3829,7 @@
     },
     "OfflineIdleGames": {
       "label": "Spiele für die Nacht",
-      "tip": "Spiele, die gesammelt werden, während es nachts offline erscheint. Mehrere können gleichzeitig laufen. Leer lassen, um stattdessen seine meistgespielten Spiele zu nehmen. Gilt nur, wenn „Nachts Stunden sammeln“ an ist."
+      "tip": "Spiele, die gesammelt werden, während es nachts offline erscheint - eines nach dem anderen, das erste auf der Liste, das es spielen darf, so wie ein Mensch ein Spiel laufen lässt. Leer lassen, um stattdessen sein meistgespieltes Spiel zu nehmen. Gilt nur, wenn „Nachts Stunden sammeln“ an ist."
     },
     "IdleGames": {
       "label": "Spiele zum Sammeln",
@@ -3957,7 +3981,7 @@
     },
     "AddonSendSwaps": {
       "label": "Add-ons Kartentausche an andere senden lassen",
-      "tip": "Lässt installierte Add-ons von diesem Konto aus Eins-zu-eins-Tausche von Sammelkarten an Leute außerhalb von gamer.farm senden, zum Beispiel doppelte Karten mit öffentlichen Kartenbots tauschen. Nur übrige normale Karten gehen weg: nie die letzte Kopie einer Karte, nie eine, die ein Abzeichen, an dem es arbeitet, noch braucht, nie etwas von deinen „nie anrühren“-Listen. Ein Angebot wird nur dann von selbst bestätigt, wenn jeder Karte, die es weggibt, eine Karte aus demselben Spiel gegenübersteht, die hereinkommt, und keins deiner Sets Fortschritt verliert; jedes andere wartet darauf, dass du es in der Steam-App bestätigst. Nie auf einem Konto im Menschenmodus. Nur für Add-ons, denen du vertraust. Standardmäßig aus."
+      "tip": "Lässt installierte Add-ons von diesem Konto aus Eins-zu-eins-Tausche von Sammelkarten an Leute außerhalb von gamer.farm senden, zum Beispiel doppelte Karten mit öffentlichen Kartenbots tauschen. Nur übrige normale Karten gehen weg: nie die letzte Kopie einer Karte, nie eine, die ein Abzeichen, an dem es arbeitet, noch braucht, nie etwas von deinen „nie anrühren“-Listen. Ein Angebot wird nur dann von selbst bestätigt, wenn jeder Karte, die es weggibt, eine Karte aus demselben Spiel gegenübersteht, die hereinkommt, und keins deiner Sets Fortschritt verliert; jedes andere wartet darauf, dass du es in der Steam-App bestätigst. Auf einem Konto im Menschenmodus nur für ein Add-on, dem du beim Einschalten zugestimmt hast. Nur für Add-ons, denen du vertraust. Standardmäßig aus."
     },
     "TradeDelayMinMinutes": {
       "label": "Auf ein Tauschangebot antworten nach mindestens",
@@ -4565,7 +4589,7 @@
     },
     "OfflineIdleTopGames": {
       "label": "Top-Spiele für die Nacht",
-      "tip": "Ist bei „Nachts zu idlende Spiele“ nichts gewählt, idlet es nachts so viele der meistgespielten Spiele des Kontos. 1 oder 2 wirkt am natürlichsten - viele auf einmal ist das Erste, wovor der Befehl `selfcheck` warnt."
+      "tip": "Ist bei „Spiele für die Nacht“ nichts gewählt, idlet es nachts das meistgespielte Spiel des Kontos - eines nach dem anderen, nie mehrere gleichzeitig."
     },
     "ClaimFree": {
       "label": "Gratisspiele holen",

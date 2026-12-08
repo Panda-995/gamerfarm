@@ -1,4 +1,4 @@
-﻿using System.Collections;
+using System.Collections;
 using System.Reflection;
 using GamerFarm;
 
@@ -486,7 +486,9 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		!new GamerFarm.Config.BotConfig().AddonSendSwaps
 		&& ssDef is { Kind: GamerFarm.Config.SettingKind.Bool, Advanced: true, Section: GamerFarm.Config.Settings.SecTrading, Label: "Let add-ons send card swaps to other people" }
 		&& GamerFarm.Core.SettingsCopy.KeptAsTheyAre.Contains("AddonSendSwaps"));
-	Check("sendswap rule 2: the switch is hidden in human mode (Mode rage)", ssDef is { Mode: "rage" });
+	// 2.1.3: shown in human mode too - an add-on the owner said yes to may swap from there, and the switch has to be reachable.
+	Check("sendswap rule 2 (2.1.3): the switch shows in human mode too, and says only an add-on you said yes to swaps from there",
+		ssDef is { Mode: "any" } && ssDef.Tooltip.Contains("On a human-mode account only for an add-on you said yes to", StringComparison.Ordinal));
 	var ssOffCfg = new GamerFarm.Config.BotConfig();
 	var ssOnCfg = new GamerFarm.Config.BotConfig { AddonSendSwaps = true };
 	var ssHumanCfg = new GamerFarm.Config.BotConfig { AddonSendSwaps = true, LegitMode = true };
@@ -495,9 +497,72 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	Check("sendswap rule 2: a human-mode account refuses even with the switch on, and says why", ssHumanWhy?.Contains("human mode", StringComparison.Ordinal) == true, ssHumanWhy ?? "null");
 	Check("sendswap rules 1+2: a robot account with the switch on may", GamerFarm.Commands.SendSwapRefused("swapon", ssOnCfg) == null);
 	Check("sendswap rules 1+2: checked first, before the request or the account's sign-in is looked at",
-		ssSource.IndexOf("SendSwapRefused(bot.Name, bot.Cfg)", StringComparison.Ordinal) is int ssGateAt and > 0
+		ssSource.IndexOf("SendSwapRefused(bot.Name, bot.Cfg, trust)", StringComparison.Ordinal) is int ssGateAt and > 0
 		&& (ssGateAt < ssSource.IndexOf("ParseSwapAssets(Tail(line, 4)", StringComparison.Ordinal))
 		&& (ssGateAt < ssSource.IndexOf("bot.IsOnline", StringComparison.Ordinal)));
+
+	// ── 2.1.3 (PR #12): add-ons that can send trade offers - read from the file, asked about before they're switched on ──
+	static string SsSrc(string rel) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "GamerFarm", rel)).Replace("\r\n", "\n");
+	static byte[] SsProbe(string text) {
+		var ab = new System.Reflection.Emit.PersistedAssemblyBuilder(new System.Reflection.AssemblyName("TradeProbe" + Guid.NewGuid().ToString("N")), typeof(object).Assembly);
+		var mb = ab.DefineDynamicModule("TradeProbe");
+		var tb = mb.DefineType("Probe", System.Reflection.TypeAttributes.Public | System.Reflection.TypeAttributes.Class);
+		var go = tb.DefineMethod("Go", System.Reflection.MethodAttributes.Public | System.Reflection.MethodAttributes.Static, typeof(string), Type.EmptyTypes);
+		var il = go.GetILGenerator();
+		il.Emit(System.Reflection.Emit.OpCodes.Ldstr, text);
+		il.Emit(System.Reflection.Emit.OpCodes.Ret);
+		tb.CreateType();
+		using var ms = new MemoryStream();
+		ab.Save(ms);
+		return ms.ToArray();
+	}
+	byte[] ssTrader = SsProbe("sendswap {0} 76561198000000000 tok {\"give\":[],\"want\":[]}");
+	byte[] ssQuiet = SsProbe("status all");
+	Check("trade scan: an add-on whose code runs 'sendswap' can send trades; one that doesn't, can't; a file that isn't .NET can't",
+		GamerFarm.Plugins.TradeScan.CanSendTrades(ssTrader) && !GamerFarm.Plugins.TradeScan.CanSendTrades(ssQuiet)
+		&& !GamerFarm.Plugins.TradeScan.CanSendTrades(System.Text.Encoding.UTF8.GetBytes("pretend add-on")) && !GamerFarm.Plugins.TradeScan.CanSendTrades([]));
+	string ssR4r = typeof(GamerFarm.Addons.Rep4Rep.Rep4RepAddon).Assembly.Location;
+	string ssR4rShipped = Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "addons", "rep4rep", "bin", "Release", "net10.0", "gamerfarm.rep4rep.dll");
+	Check("trade scan: the rep4rep add-on sends no trade offers - no question when it's installed or switched on, and none for installs already there",
+		!GamerFarm.Plugins.TradeScan.OfFile(ssR4r).CanTrade && (GamerFarm.Plugins.TradeScan.OfFile(ssR4r).Hash.Length == 64)
+		&& (!File.Exists(ssR4rShipped) || !GamerFarm.Plugins.TradeScan.OfFile(ssR4rShipped).CanTrade), ssR4r);
+	Check("trade scan: the warning says plainly what it does - by itself, human mode, less like a person, at risk",
+		GamerFarm.Plugins.TradeScan.Warning("Matcher").ToEnglish() == "Matcher can send trade offers from your accounts by itself, including accounts in human mode, which makes them act less like a person and can put them at risk. Enable it anyway?"
+		&& GamerFarm.Plugins.TradeScan.IsWarning(GamerFarm.Plugins.TradeScan.Warning("x")) && !GamerFarm.Plugins.TradeScan.IsWarning(new GamerFarm.Core.Said("x")));
+
+	var ssYes = new GamerFarm.Plugins.PluginHost.Trust("Matcher", true, true);
+	var ssNo = new GamerFarm.Plugins.PluginHost.Trust("Matcher", true, false);
+	var ssPlain = new GamerFarm.Plugins.PluginHost.Trust("Tally", false, false);
+	string? ssNoWhy = GamerFarm.Commands.SendSwapRefused("swaprobot", ssOnCfg, ssNo);
+	Check("sendswap (2.1.3): an add-on that can send trades but wasn't said yes to sends none - not even from a robot account - and says where to answer",
+		ssNoWhy?.Contains("until you say yes", StringComparison.Ordinal) == true && ssNoWhy.Contains("plugins confirm Matcher", StringComparison.Ordinal)
+		&& (GamerFarm.Commands.SendSwapRefused("swaphuman", ssHumanCfg, ssNo) != null), ssNoWhy ?? "null");
+	Check("sendswap (2.1.3): from a human-mode account only for an add-on said yes to - typed by hand or a scan-clean add-on: refused",
+		(GamerFarm.Commands.SendSwapRefused("swaphuman", ssHumanCfg, ssYes) == null)
+		&& (GamerFarm.Commands.SendSwapRefused("swaphuman", ssHumanCfg) is { } typed && typed.Contains("human mode", StringComparison.Ordinal))
+		&& (GamerFarm.Commands.SendSwapRefused("swaphuman", ssHumanCfg, ssPlain) is { } plain && plain.Contains("human mode", StringComparison.Ordinal)));
+	Check("sendswap (2.1.3): robots unchanged - the switch on lets it, typed or from an add-on that sends no trades; off refuses; a yes doesn't lift the switch",
+		(GamerFarm.Commands.SendSwapRefused("swapon", ssOnCfg) == null) && (GamerFarm.Commands.SendSwapRefused("swapon", ssOnCfg, ssPlain) == null)
+		&& (GamerFarm.Commands.SendSwapRefused("swapon", ssOnCfg, ssYes) == null)
+		&& (GamerFarm.Commands.SendSwapRefused("swapoff", ssOffCfg, ssYes)?.Contains("Let add-ons send card swaps to other people", StringComparison.Ordinal) == true)
+		&& (GamerFarm.Commands.SendSwapRefused("swaphumanoff", new GamerFarm.Config.BotConfig { LegitMode = true }, ssYes)?.Contains("Let add-ons send card swaps to other people", StringComparison.Ordinal) == true));
+	GamerFarm.Core.Said? ssSent = GamerFarm.Commands.HumanModeSent(true, ssYes, "human1", "76561198000000001", 3);
+	Check("sendswap (2.1.3): each swap an add-on sends from a human-mode account is an INFO line - the add-on, the account, the partner, the cards",
+		ssSent is { } said && (said.ToEnglish() == "add-on Matcher sent a trade offer from human1, which is in human mode · to 76561198000000001 · 3 card(s) each way")
+		&& (GamerFarm.Commands.HumanModeSent(false, ssYes, "robot1", "1", 3) == null) && (GamerFarm.Commands.HumanModeSent(true, null, "human1", "1", 3) == null)
+		&& ssSource.Contains("if (HumanModeSent(bot.Cfg.LegitMode, trust, bot.Name, to, giving.Count) is { } humanSent) {\n\t\t\tLog.Info(humanSent, bot.Name);", StringComparison.Ordinal),
+		ssSent?.ToEnglish() ?? "null");
+	Check("sendswap (2.1.3): an add-on's command line carries its name to sendswap, and only an add-on's",
+		SsSrc("Plugins/Host.cs").Contains("RunLoggedAsync(mgr, line, \"plugin\", _owner)", StringComparison.Ordinal)
+		&& ssSource.Contains("Plugins.PluginHost.Trust? trust = addon == null ? null : Plugins.PluginHost.TrustOf(addon);", StringComparison.Ordinal)
+		&& (GamerFarm.Plugins.PluginHost.TrustOf("no-such-addon") is { CanTrade: true, Confirmed: false }));
+	Check("add-ons (2.1.3): one that can trade loads without the yes but is said in the log, and switching one on asks first (Plugins page, not farm.gamer.mom)",
+		SsSrc("Plugins/PluginHost.cs").Contains("if (canTrade && !TradeScan.Confirmed(hash)) {\n\t\t\t\tGamerFarm.Log.Attention(", StringComparison.Ordinal)
+		&& SsSrc("Web/WebHost.cs").Contains("if (body.Enabled && (Plugins.PluginHost.TradeQuestion(body.Name, body.Confirm) is { } question)) {", StringComparison.Ordinal)
+		&& SsSrc("Web/FarmWeb.cs").Contains("[\"POST /api/plugins/confirm\"] = Access.Refused", StringComparison.Ordinal)
+		&& SsSrc("wwwroot/app.js").Contains("tradeAddonAsk(name, () => togglePlugin(name, true, true));", StringComparison.Ordinal)
+		&& SsSrc("wwwroot/app.js").Contains("tradeAddonAsk(x ? x.Name : id, () => installAddon(id, true));", StringComparison.Ordinal)
+		&& SsSrc("wwwroot/app.js").Contains("(state.TradeAddonsWaiting || []).forEach", StringComparison.Ordinal));
 
 	// ── rule 4: only spare copies go - 'sell''s keep rule, never the last copy, never one a badge still needs ──
 	static GamerFarm.Core.CardExchange.OwnCard SsOwn(ulong asset, uint game, ulong cls, string name) =>
@@ -10881,15 +10946,16 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	Check("overnight: not a game Steam has it banned in", hm.NightPicked.SequenceEqual<uint>([620]), string.Join(",", hm.NightPicked));
 	typeof(GamerFarm.Modules.BanWatch).GetField("_seen", inst)!.SetValue(bw, Activator.CreateInstance(savedT, 0, 0, false, "none", 0, 0L, null));
 	cfg.OfflineIdleTopGames = 3;
-	Check("overnight: the number sets how many", hm.NightPicked.SequenceEqual<uint>([570, 620, 550]) && (hm.NightGameCount == 3));
-	Check("overnight: selfcheck counts the games it really banks (the picked ones)", GamerFarm.Core.SelfCheck.NightGames(nb) == 3);
+	// Safety audit 2026-12: a human-mode night idles ONE game - the top one of those picked.
+	Check("overnight: the number sets how many are picked from, and one of them plays", hm.NightPicked.SequenceEqual<uint>([570, 620, 550]) && (hm.NightGameCount == 1));
+	Check("overnight: selfcheck counts the games it really banks - one", GamerFarm.Core.SelfCheck.NightGames(nb) == 1, $"{GamerFarm.Core.SelfCheck.NightGames(nb)}");
 	cfg.OfflineIdleGames = [4000];
 	Check("overnight: a list with games wins, and the number is ignored", (hm.NightPicked.Count == 0) && (hm.NightGameCount == 1) && (GamerFarm.Core.SelfCheck.NightGames(nb) == 1));
 	cfg.OfflineIdleGames = [440, 730, 8001, 4000, 77777];
 	Check("overnight: the list goes by the same rules as the games it picks - not held for a refund, blacklisted or a family game; one the library doesn't show still goes on",
-		hm.NightGameCount == 2, $"{hm.NightGameCount}");
+		hm.NightGameCount == 1, $"{hm.NightGameCount}");
 	cfg.IncludeFamilyLibrary = true;
-	Check("overnight: a family game on the list goes on once shared games are allowed", hm.NightGameCount == 3, $"{hm.NightGameCount}");
+	Check("overnight: a family game on the list may go on once shared games are allowed - still one at a time", hm.NightGameCount == 1, $"{hm.NightGameCount}");
 	cfg.IncludeFamilyLibrary = false;
 
 	// The self-check's advice goes by what the list puts on, not by the dated hour target that needs the night too: with a
@@ -10901,12 +10967,12 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	var report = (GamerFarm.Core.SelfCheck.Report) score.Invoke(null, [nb, null])!;
 	string fixes = string.Join(" | ", report.Tells.Select(static t => t.Fix));
 	Check("self-check: a list of one and an hour target - the advice is about the target, not \"cut it down to one or two\"",
-		(hm.NightGameCount == 2) && fixes.Contains("dated hour targets", StringComparison.Ordinal) && !fixes.Contains("down to one or two", StringComparison.Ordinal), fixes);
+		(hm.NightGameCount == 1) && !fixes.Contains("down to one or two", StringComparison.Ordinal), fixes);
 	cfg.HourTargets = "";
 	cfg.OfflineIdleGames = [4000, 620, 550];
 	report = (GamerFarm.Core.SelfCheck.Report) score.Invoke(null, [nb, null])!;
 	fixes = string.Join(" | ", report.Tells.Select(static t => t.Fix));
-	Check("self-check: a list of three still says to cut it down", fixes.Contains("it banks 3 games at once every night - cut OfflineIdleGames down to one or two", StringComparison.Ordinal), fixes);
+	Check("self-check: a list of three banks one game, so there is nothing to cut down", !fixes.Contains("games at once every night", StringComparison.Ordinal) && (hm.NightGameCount == 1), fixes);
 	typeof(GamerFarm.Core.Library).GetField("_twoWeeks", inst)!.SetValue(nb.Library, new Dictionary<uint, int>());
 	cfg.OfflineIdleGames = [4000];
 
@@ -11643,7 +11709,7 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 		string achSrc = Src("Core/Achievements.cs");
 		Check("achievement writes: not asked (not connected, the read before failed, ownership changed) is no strike and no skip; a real refusal still strikes or parks",
 			untouched && struck && parked && (notConnected.Refused == GamerFarm.Core.Achievements.Refusal.NotAsked)
-			&& (System.Text.RegularExpressions.Regex.Matches(achSrc, @", 0, Refusal\.NotAsked\);").Count == 4)
+			&& (System.Text.RegularExpressions.Regex.Matches(achSrc, @", 0, Refusal\.NotAsked\);").Count == 5)
 			&& !achSrc.Contains(", 0, Refusal.Transient);", StringComparison.Ordinal),
 			$"untouched {untouched}, struck {struck}, parked {parked}, not connected {notConnected.Refused}");
 	} finally {
@@ -14375,6 +14441,227 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	var oldWalletWeb = new UrlMarketWeb(u => u.AbsolutePath == "/market/userbillinginfo" ? """{"wallet_info":{"wallet_currency":20,"wallet_balance":"77"},"confirmation_type":2}""" : null);
 	var oldWallet = await new GamerFarm.Core.SteamCardMarket(new GamerFarm.Core.Bot("ml-wallet2", new GamerFarm.Config.BotConfig()), oldWalletWeb).WalletAsync(CancellationToken.None);
 	Check("wallet: the query not answering - the old page asked, as before", oldWallet is { Balance: 77 } && (oldWalletWeb.Reads.Count == 2), string.Join(" | ", oldWalletWeb.Reads));
+}
+
+// ── 2.1.4: the market history through the rebuilt market's own query (QueryMyHistory), the old page behind it, and 'market raw' ──
+{
+	const BindingFlags All = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Static | BindingFlags.Instance;
+	string mhDir = Path.Combine(AppContext.BaseDirectory, "samples", "market-history");
+	string Mh(string file) => File.ReadAllText(Path.Combine(mhDir, file));
+	DateTime At(long unix) => DateTimeOffset.FromUnixTimeSeconds(unix).UtcDateTime;
+	string Ev(string inner) => "{\"data\":{\"eResult\":1,\"bMore\":false,\"rgEvents\":[" + inner + "]}}";
+	const string SoldEvent = """{"listing":{"listingid":"1","asset":{"appid":753,"contextid":"6","id":"9001","unowned_id":"9001"}},"description":{"market_hash_name":"753-Sack of Gems"},"purchase":{"received_amount":"20","received_currencyid":"2020"},"event_type":3,"time_event":1700000000000,"time_listing":1690000000000}""";
+	// Real answers, masked by 'market raw' on the robot accounts old and kylro (2026-12-07): the "answer" in each file.
+	string Real(string account) {
+		string file = Directory.GetFiles(Path.Combine(mhDir, "real"), $"market-raw-{account}-*.json").Single();
+		using var raw = System.Text.Json.JsonDocument.Parse(File.ReadAllText(file));
+		return raw.RootElement.GetProperty("answer").GetRawText();
+	}
+
+	// ── reading one page: two robot accounts' real answers
+	var mhPage = GamerFarm.Core.Seller.ParseHistoryPage(Real("old-history"));
+	Check("history query (real, old): 50 events read, newest first, more there - its 33 sales each with listing, item ids, card, what the seller got and when; its 17 buys passed over",
+		mhPage is { Unsure: null, More: true, Rows: 50, Sales.Count: 33 } && mhPage.Sales[0] is { ListingId: 3516742546555003392UL, AssetId: 18714889678UL, OtherAssetId: 18714948720UL, Hash: "3830-Crispin Whytehead (Foil)", YouGetCents: 22 } s1
+		&& (s1.At == At(1636219017)) && (mhPage.Oldest == 1629353187) && (mhPage.Sales.Sum(static x => x.YouGetCents) == 2357),
+		mhPage == null ? "null" : $"{mhPage.Unsure} | {mhPage.Sales.Count} | {mhPage.Sales.FirstOrDefault()}");
+	var kylroPage = GamerFarm.Core.Seller.ParseHistoryPage(Real("kylro-history"));
+	Check("history query (real, kylro): 34 sales of 50 events, times in milliseconds taken as seconds",
+		kylroPage is { Unsure: null, More: true, Rows: 50, Sales.Count: 34 } && kylroPage.Sales[0] is { ListingId: 2900746654794157733UL, AssetId: 4257425448UL, OtherAssetId: 6642821363UL, Hash: "348450-:cannedbeef:", YouGetCents: 1 } k1
+		&& (k1.At == At(1650106385)) && (kylroPage.Oldest == 1520777083) && (kylroPage.Sales.Sum(static x => x.YouGetCents) == 89),
+		kylroPage == null ? "null" : $"{kylroPage.Unsure} | {kylroPage.Sales.Count}");
+	Check("listings query (real, old): none up is an answer - no listings", GamerFarm.Core.Seller.ParseListingsPage(Real("old-listings"), false, false) is { Listings.Count: 0, More: false });
+	Check("history query: signed out (Steam's real answer, eResult 21), Steam saying no, a web page, not JSON - not known (null), never 'nothing sold'",
+		(GamerFarm.Core.Seller.ParseHistoryPage(Mh("signed-out-history.json")) == null) && (GamerFarm.Core.Seller.ParseHistoryPage("""{"data":{"eResult":2,"bMore":false,"rgEvents":[]}}""") == null)
+		&& (GamerFarm.Core.Seller.ParseHistoryPage("<html><title>Steam Community :: Error</title></html>") == null) && (GamerFarm.Core.Seller.ParseHistoryPage(null) == null)
+		&& (GamerFarm.Core.Seller.ParseHistoryPage("""{"data":{"eResult":1}}""") == null));
+	Check("history query: nothing in it is an answer - no sales", GamerFarm.Core.Seller.ParseHistoryPage(Ev("")) is { Unsure: null, Sales.Count: 0, Rows: 0 });
+
+	// ── each event's kind
+	GamerFarm.Core.Seller.HistoryEvent Kind(string json) { using var d = System.Text.Json.JsonDocument.Parse(json); return GamerFarm.Core.Seller.EventKind(d.RootElement); }
+	Check("history events: 1 listed, 2 taken down, 3 sold, 4 bought - as the old page numbered them (the real answers have only 3 and 4)",
+		(Kind("""{"event_type":1}""") == GamerFarm.Core.Seller.HistoryEvent.Listed) && (Kind("""{"event_type":2}""") == GamerFarm.Core.Seller.HistoryEvent.Cancelled)
+		&& (Kind("""{"event_type":"3"}""") == GamerFarm.Core.Seller.HistoryEvent.Sold) && (Kind("""{"event_type":4}""") == GamerFarm.Core.Seller.HistoryEvent.Purchased));
+	Check("history events: no kind, 0, 5, a word, a fraction, a negative, null - not known",
+		new[] { "{}", """{"event_type":0}""", """{"event_type":5}""", """{"event_type":"sold"}""", """{"event_type":3.5}""", """{"event_type":-3}""", """{"event_type":null}""", """{"eEventType":3}""" }
+			.All(j => Kind(j) == GamerFarm.Core.Seller.HistoryEvent.Unknown));
+	Check("history query: listed (1) and taken down (2), should they ever come, are passed over - never a sale",
+		GamerFarm.Core.Seller.ParseHistoryPage(Ev(SoldEvent.Replace("\"event_type\":3", "\"event_type\":1", StringComparison.Ordinal) + "," + SoldEvent.Replace("\"event_type\":3", "\"event_type\":2", StringComparison.Ordinal)))
+			is { Unsure: null, Sales.Count: 0, Rows: 2 });
+	var unknownPage = GamerFarm.Core.Seller.ParseHistoryPage(Ev(SoldEvent + """,{"listing":{"listingid":"2"},"event_type":7,"time_event":1700000100000}"""));
+	Check("history query: one event of a kind not known makes the whole page unsure - nothing on it counts (a sale missed would look declined)",
+		unknownPage is { Unsure: not null } && unknownPage.Unsure.Contains("not known", StringComparison.Ordinal), unknownPage?.Unsure ?? "null");
+	Check("history query: a sale whose purchase says it was paid for, or a buy that says it was received - unsure",
+		(GamerFarm.Core.Seller.ParseHistoryPage(Ev("""{"listing":{"listingid":"1"},"purchase":{"paid_amount":"36","paid_fee":"4"},"event_type":3,"time_event":1700000000000}""")) is { Unsure: not null })
+		&& (GamerFarm.Core.Seller.ParseHistoryPage(Ev("""{"listing":{"listingid":"1"},"purchase":{"received_amount":"36"},"event_type":4,"time_event":1700000000000}""")) is { Unsure: not null }));
+	Check("history query: a sale without its time, or with no listing id, item id or card - unsure, never a sale matched to nothing",
+		(GamerFarm.Core.Seller.ParseHistoryPage(Ev("""{"listing":{"listingid":"1"},"purchase":{"received_amount":"5"},"event_type":3}""")) is { Unsure: not null })
+		&& (GamerFarm.Core.Seller.ParseHistoryPage(Ev("""{"listing":{"asset":{}},"purchase":{"received_amount":"5"},"event_type":3,"time_event":1700000000000}""")) is { Unsure: not null }));
+	Check("history query: an event that isn't an object - unsure", GamerFarm.Core.Seller.ParseHistoryPage(Ev("\"x\"")) is { Unsure: not null });
+	Check("history query: a time in seconds is read too", GamerFarm.Core.Seller.ParseHistoryPage(Ev(SoldEvent.Replace("1700000000000", "1700000000", StringComparison.Ordinal)))
+		is { Unsure: null, Sales: [{ ListingId: 1UL, AssetId: 9001UL, OtherAssetId: 0UL, YouGetCents: 20 } secs] } && (secs.At == At(1700000000)));
+	string hq = Uri.UnescapeDataString(GamerFarm.Core.Seller.HistoryUri(50).Query);
+	Check("history query: asked as Steam takes it - QueryMyHistory, start and count only", hq == "?q=QueryMyHistory&qp=[50,50]", hq);
+
+	// ── asking Steam: a fake Steam behind the account's own web session
+	string realRoot = GamerFarm.Config.ConfigStore.Root;
+	GamerFarm.Config.GlobalConfig liveBefore = GamerFarm.Config.Live.Global;
+	TimeSpan gapBefore = GamerFarm.Core.Inventory.ReadGap;
+	string tmpRoot = Path.Combine(Path.GetTempPath(), "nf-myhistory-" + Guid.NewGuid().ToString("N"));
+	string host = GamerFarm.Core.WebSession.Community.Host;
+	GamerFarm.Config.ConfigStore.UseRoot(tmpRoot);
+	GamerFarm.Config.Live.Global = new GamerFarm.Config.GlobalConfig { MarketGapSeconds = 0, WebRequestGapMs = 0 };
+	GamerFarm.Core.Inventory.ReadGap = TimeSpan.Zero;
+	List<string> asked = [];
+
+	GamerFarm.Core.Bot HistoryBot(string name, Func<HttpRequestMessage, HttpResponseMessage> answer) {
+		var b = new GamerFarm.Core.Bot(name, new GamerFarm.Config.BotConfig());
+		ulong id = 76561190000000017UL;
+		typeof(GamerFarm.Core.Bot).GetProperty("SteamId")!.SetValue(b, id);
+		var web = (GamerFarm.Core.WebSession) typeof(GamerFarm.Core.Bot).GetProperty("Web", All)!.GetValue(b)!;
+		string exp = DateTimeOffset.UtcNow.AddHours(20).ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
+		web.Init(id, "e30." + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("{\"exp\":" + exp + "}")).TrimEnd('=').Replace('+', '-').Replace('/', '_') + ".x");
+		typeof(GamerFarm.Core.WebSession).GetField("_http", All)!.SetValue(web, new HttpClient(new FakePing((r, _) => {
+			string type = r.Headers.TryGetValues("x-valve-request-type", out IEnumerable<string>? v) ? string.Join(",", v) : "-";
+			lock (asked) asked.Add($"{Uri.UnescapeDataString(r.RequestUri!.PathAndQuery)} [{type}]");
+			return Task.FromResult(answer(r));
+		})));
+		GamerFarm.Core.Limiters.ForgetMarketTurns(name);
+		GamerFarm.Core.Limiters.Remember(host, DateTime.MinValue, 0);
+		asked.Clear();
+
+		return b;
+	}
+
+	HttpResponseMessage Json(string body, System.Net.HttpStatusCode status = System.Net.HttpStatusCode.OK) => new(status) { Content = new StringContent(body) };
+	bool IsQuery(HttpRequestMessage r) => r.RequestUri!.AbsolutePath == "/market/actions";
+	bool IsOld(HttpRequestMessage r) => r.RequestUri!.AbsolutePath.StartsWith("/market/myhistory/render/", StringComparison.Ordinal);
+	bool OldAsked() => asked.Any(static a => a.StartsWith("/market/myhistory/", StringComparison.Ordinal));
+	const string OldAnswer = """{"success":true,"total_count":1,"events":[{"listingid":"5001","event_type":3,"time_event":1700000000}],"listings":{"5001":{"original_price":20,"asset":{"appid":753,"contextid":"6","id":"9001","market_hash_name":"753-Old"}}},"assets":{}}""";
+
+	try {
+		var viaQuery = await GamerFarm.Core.Seller.HistoryAsync(HistoryBot("mh-query", r => IsQuery(r) ? Json(Ev(SoldEvent)) : Json(OldAnswer)), CancellationToken.None);
+		Check("history: read through the market's own query, with the page's own header - one request, the old page never asked",
+			viaQuery is { Covers: var c0, Sales: [{ Hash: "753-Sack of Gems" }] } && (c0 == DateTime.MinValue) && (asked.Count == 1)
+			&& (asked[0] == "/market/actions?q=QueryMyHistory&qp=[0,50] [queryAction]") && !OldAsked(), string.Join(" | ", asked));
+
+		int pages = 0;
+		var twoPages = await GamerFarm.Core.Seller.HistoryAsync(HistoryBot("mh-pages", r => IsQuery(r)
+			? Json(++pages == 1
+				? """{"data":{"eResult":1,"bMore":true,"rgEvents":[{"listing":{"listingid":"1"},"purchase":{"paid_amount":"5"},"event_type":4,"time_event":1700000500000}]}}"""
+				: """{"data":{"eResult":1,"bMore":true,"rgEvents":[{"listing":{"listingid":"2"},"description":{"market_hash_name":"440-A"},"purchase":{"received_amount":"5"},"event_type":3,"time_event":1700000300000}]}}""")
+			: Json(OldAnswer)), CancellationToken.None);
+		Check("history: the second page asked from where the first ended; with more still there it says how far back it reaches",
+			twoPages is { Sales: [{ Hash: "440-A" }] } && (twoPages.Covers == At(1700000300)) && (asked.Count == 2) && asked[1].StartsWith("/market/actions?q=QueryMyHistory&qp=[50,50]", StringComparison.Ordinal),
+			string.Join(" | ", asked));
+
+		var unsure = await GamerFarm.Core.Seller.HistoryAsync(HistoryBot("mh-unsure", r => IsQuery(r) ? Json(Ev(SoldEvent + """,{"listing":{"listingid":"3"},"event_type":9,"time_event":1700000001000}""")) : Json(OldAnswer)), CancellationToken.None);
+		Check("history: a kind of event not known - not known at all (null), and the old page isn't asked instead", (unsure == null) && !OldAsked(), string.Join(" | ", asked));
+
+		int secondPage = 0;
+		var halfRead = await GamerFarm.Core.Seller.HistoryAsync(HistoryBot("mh-half", r => IsQuery(r)
+			? (++secondPage == 1 ? Json("""{"data":{"eResult":1,"bMore":true,"rgEvents":[]}}""".Replace("[]", "[" + SoldEvent + "]", StringComparison.Ordinal)) : Json("trouble", System.Net.HttpStatusCode.InternalServerError))
+			: Json(OldAnswer)), CancellationToken.None);
+		Check("history: the second page failing - not known (null), never the first alone", (halfRead == null) && !OldAsked());
+
+		var signedOut = await GamerFarm.Core.Seller.HistoryAsync(HistoryBot("mh-signedout", r => IsQuery(r) ? Json(Mh("signed-out-history.json"), System.Net.HttpStatusCode.Unauthorized) : Json(OldAnswer)), CancellationToken.None);
+		var failing = await GamerFarm.Core.Seller.HistoryAsync(HistoryBot("mh-500", r => IsQuery(r) ? Json("x", System.Net.HttpStatusCode.InternalServerError) : Json(OldAnswer)), CancellationToken.None);
+		Check("history: signed out (401) or Steam failing (500) - not known, the old page not asked", (signedOut == null) && (failing == null) && !OldAsked());
+
+		foreach (System.Net.HttpStatusCode gone in new[] { System.Net.HttpStatusCode.BadRequest, System.Net.HttpStatusCode.NotFound }) {
+			var fallback = await GamerFarm.Core.Seller.HistoryAsync(HistoryBot("mh-fallback", r => IsQuery(r) ? Json("", gone) : IsOld(r) ? Json(OldAnswer) : Json("", System.Net.HttpStatusCode.NotFound)), CancellationToken.None);
+			Check($"history: the query turned down ({(int) gone}) - the old page asked and read as before",
+				fallback is { Sales: [{ Hash: "753-Old", AssetId: 9001UL, YouGetCents: 20 }] } && OldAsked(), string.Join(" | ", asked));
+		}
+
+		var nowhere = await GamerFarm.Core.Seller.HistoryAsync(HistoryBot("mh-nowhere", r => Json("<html>Steam Community :: Error</html>", System.Net.HttpStatusCode.NotFound)), CancellationToken.None);
+		Check("history: the query and the old page both gone - not known (null)", (nowhere == null) && OldAsked());
+
+		// What the judging makes of it, on kylro's real history: a sale settles the listing; an unsure answer judges nothing.
+		var realHistory = new GamerFarm.Core.OurListings.History(kylroPage!.Sales, At(1520777083));
+		DateTime now = At(1650106385).AddHours(1);
+		DateTime listedAt = At(1650106385).AddDays(-2);
+		var byListing = new GamerFarm.Core.OurListings.Entry(1, "753-Other", 99, listedAt, Tracked: true, ListingId: 2900746654794157733UL);
+		var (soldEntries, soldDeclined, soldTold) = GamerFarm.Core.OurListings.JudgeAll([byListing], [], true, realHistory, now);
+		Check("history (real): a sale settles that listing of ours by its listing id first - sold, not declined, what the seller got as the history says",
+			(soldDeclined.Count == 0) && soldTold is [{ YouGetCents: 1 }] && soldEntries.Single() is { Settled: true });
+		var byUnowned = new GamerFarm.Core.OurListings.Entry(6642821363UL, "348450-:cannedbeef:", 5, listedAt, Tracked: true);
+		var byAsset = new GamerFarm.Core.OurListings.Entry(4257425448UL, "348450-:cannedbeef:", 5, listedAt, Tracked: true);
+		Check("history (real): ...or by the item's id, either of the two the history gives (id or unowned_id)",
+			GamerFarm.Core.OurListings.JudgeAll([byUnowned], [], true, realHistory, now) is { Declined.Count: 0, Sold.Count: 1 }
+			&& GamerFarm.Core.OurListings.JudgeAll([byAsset], [], true, realHistory, now) is { Declined.Count: 0, Sold.Count: 1 });
+		var otherOurs = new GamerFarm.Core.OurListings.Entry(777, "348450-:cannedbeef:", 1, listedAt, Tracked: true, ListingId: 555);
+		var claimed = new GamerFarm.Core.OurListings.Entry(888, "348450-:cannedbeef:", 1, listedAt, Tracked: true, Active: true, ListingId: 2900746654794157733UL);
+		var (_, _, oneSold) = GamerFarm.Core.OurListings.JudgeAll([otherOurs, claimed], [], true, realHistory, now);
+		Check("history (real): a sale of another listing of ours (by its id) is never taken for this one by its card",
+			oneSold is [{ ListingId: 2900746654794157733UL }], string.Join(" | ", oneSold));
+		var neverUp = new GamerFarm.Core.OurListings.Entry(42, "753-Never Sold", 7, listedAt, Tracked: true);
+		var wasUp = neverUp with { AssetId = 43, Active = true };
+		var (goneEntries, goneDeclined, goneSold) = GamerFarm.Core.OurListings.JudgeAll([neverUp, wasUp], [], true, realHistory, now);
+		Check("history (real): gone and not sold - declined if never seen up, taken down (settled, nothing said) if it was; neither called sold - as with the old page",
+			(goneSold.Count == 0) && goneDeclined is [{ AssetId: 42UL }] && goneEntries.Single(static e => e.AssetId == 43) is { Settled: true });
+		var (keptEntries, keptDeclined, keptSold) = GamerFarm.Core.OurListings.JudgeAll([neverUp], [], true, unsure, now);
+		Check("history: ...an answer not read with certainty judges nothing - neither sold nor declined",
+			(keptDeclined.Count == 0) && (keptSold.Count == 0) && (keptEntries.Single() == neverUp));
+
+		// ── 'market raw': masked into a file, only the file and its size said
+		string billing = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "samples", "market-listings", "billing.json"));
+		string? maskedBilling = GamerFarm.Core.MarketRaw.Mask(billing);
+		string[] personal = ["Canada", "\"CA\"", "1234", "Pat", "Test Street", "Testville", "A1A", "Newfoundland", "\"example\"", "1000000"];
+		Check("market raw: billing masked - no country, no wallet amount, no name or address, no account name",
+			(maskedBilling != null) && !personal.Any(p => maskedBilling.Contains(p, StringComparison.Ordinal))
+			&& maskedBilling.Contains("\"country_code\": \"[masked]\"", StringComparison.Ordinal) && maskedBilling.Contains("\"tradefee_taxrate\": 13", StringComparison.Ordinal),
+			maskedBilling ?? "null");
+		const string WithIds = """
+			{"data":{"eResult":1,"rgEvents":[{"event":{"listingid":"6100000000000000101","event_type":3,"time_event":1764900000,"steamid_actor":"76561198012345678","purchaseid":"7100000000000000102"},
+			 "partner":{"steamid":76561198087654321,"persona_name":"Somebody","avatar":"https://avatars/abc.jpg"},"buyer":76561198011111111,
+			 "note":"see https://steamcommunity.com/id/myvanity/ or 76561198022222222","access_token":"eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.abcdefghij",
+			 "strKey":"a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6","wallet_balance":"999","listing":{"price":"26","currencyid":2020},"description":{"market_hash_name":"440-Scout"}}]}}
+			""";
+		string? maskedIds = GamerFarm.Core.MarketRaw.Mask(WithIds);
+		Check("market raw: no SteamID64 survives (named, as a number, in a text), nor a persona name, avatar, vanity address, token or wallet amount",
+			(maskedIds != null) && !System.Text.RegularExpressions.Regex.IsMatch(maskedIds, @"7656119\d{10}")
+			&& !new[] { "Somebody", "avatars", "myvanity", "eyJ", "a1b2c3d4e5f6", "999" }.Any(p => maskedIds.Contains(p, StringComparison.Ordinal))
+			&& maskedIds.Contains("6100000000000000101", StringComparison.Ordinal) && maskedIds.Contains("440-Scout", StringComparison.Ordinal)
+			&& maskedIds.Contains("\"event_type\": 3", StringComparison.Ordinal) && maskedIds.Contains("\"price\": \"26\"", StringComparison.Ordinal),
+			maskedIds ?? "null");
+		Check("market raw: an answer that isn't JSON isn't kept", GamerFarm.Core.MarketRaw.Mask("<html>Signed in as Somebody 76561198012345678</html>") == null
+			&& !GamerFarm.Core.MarketRaw.Render("history", GamerFarm.Core.Seller.HistoryUri(0), 200, "<html>Somebody 76561198012345678</html>").Contains("Somebody", StringComparison.Ordinal));
+
+		string rawDir = Path.Combine(tmpRoot, "rawlogs");
+		var (rawPath, rawSize, rawWhy) = await GamerFarm.Core.MarketRaw.SaveAsync(HistoryBot("mh-raw", r => Json(WithIds)), "history", CancellationToken.None, rawDir);
+		string rawFile = rawPath == null ? "" : File.ReadAllText(rawPath);
+		Check("market raw: one GET of the query asked for, written to a file in the folder - masked, with the query and the status",
+			(rawWhy == null) && (rawPath != null) && rawPath.StartsWith(rawDir, StringComparison.Ordinal) && (rawSize == new FileInfo(rawPath).Length) && (asked.Count == 1)
+			&& (asked[0] == "/market/actions?q=QueryMyHistory&qp=[0,50] [queryAction]") && rawFile.Contains("\"status\": 200", StringComparison.Ordinal)
+			&& !System.Text.RegularExpressions.Regex.IsMatch(rawFile, @"7656119\d{10}") && !rawFile.Contains("Somebody", StringComparison.Ordinal)
+			&& (System.Text.Json.JsonDocument.Parse(rawFile) is { } parsedRaw) && parsedRaw.RootElement.GetProperty("answer").GetProperty("data").GetProperty("eResult").GetInt32() == 1,
+			$"{rawWhy} {rawPath} | {string.Join(" | ", asked)}");
+		foreach ((string what, string rawQ) in new[] { ("listings", "q=QueryMyListings&qp=[0,50,{\"bGetAllData\":true,\"category\":\"active\"}]"), ("orders", "q=QueryMyBuyOrders&qp=[0,50,true]"), ("billing", "q=QueryUserBillingInfo&qp=[]") }) {
+			await GamerFarm.Core.MarketRaw.SaveAsync(HistoryBot("mh-raw-" + what, r => Json("{}")), what, CancellationToken.None, rawDir);
+			Check($"market raw: '{what}' is one GET of {rawQ.Split('&')[0]}", (asked.Count == 1) && (asked[0] == $"/market/actions?{rawQ} [queryAction]"), string.Join(" | ", asked));
+		}
+		var (_, _, bogusWhy) = await GamerFarm.Core.MarketRaw.SaveAsync(HistoryBot("mh-raw-bogus", r => Json("{}")), "inventory", CancellationToken.None, rawDir);
+		Check("market raw: anything else isn't asked at all", (bogusWhy != null) && (asked.Count == 0));
+
+		// Where it may be typed
+		var mgr = new GamerFarm.Core.BotManager(new GamerFarm.Config.GlobalConfig { WebEnabled = false, FileLogging = false });
+		string fromChat = await GamerFarm.Commands.RunAsync(mgr, "market raw robo history");
+		string atPc = await GamerFarm.Commands.RunAtThisPcAsync(mgr, "market raw robo history");
+		string usage = await GamerFarm.Commands.RunAtThisPcAsync(mgr, "market raw");
+		Check("market raw: refused from farm.gamer.mom, Steam chat, Telegram, Discord and add-ons - at this PC only (or the dashboard signed in with its password)",
+			!GamerFarm.Web.FarmWeb.CommandAllowed(mgr, "market raw robo history") && !GamerFarm.Web.FarmWeb.CommandAllowed(mgr, "market")
+			&& GamerFarm.Commands.SteamChatRefuses("market") && fromChat.Contains("only works at this PC", StringComparison.Ordinal)
+			&& atPc.Contains("no account called 'robo'", StringComparison.Ordinal) && usage.StartsWith("market raw <account>", StringComparison.Ordinal),
+			$"{fromChat} | {atPc} | {usage}");
+		Check("market raw: listed with its usage among the hand tools", GamerFarm.Commands.All.Single(static c => c.Name == "market") is { Group: GamerFarm.Commands.GroupAdvanced } md
+			&& md.Args.Contains("listings|history|orders|billing", StringComparison.Ordinal));
+	} finally {
+		GamerFarm.Core.Inventory.ReadGap = gapBefore;
+		GamerFarm.Config.Live.Global = liveBefore;
+		GamerFarm.Config.ConfigStore.UseRoot(realRoot);
+		GamerFarm.Core.Limiters.Remember(host, DateTime.MinValue, 0);
+		try { Directory.Delete(tmpRoot, true); } catch (IOException) { }
+	}
 }
 
 // ── 2.0.6: the market's new search (rebuilt 2026-11-23) - saved answers, its JSON query, and a 404 that stops nothing ──
@@ -22234,19 +22521,21 @@ if (GamerFarm.Core.SelfUpdate.Supported) {
 		eLibT.GetMethod("NoteFamilyRunning", EI)!.Invoke(eBot.Library,
 			[new List<(uint, IEnumerable<(ulong, ulong)>)> { (1808500u, new List<(ulong, ulong)> { (76561190000000201UL, 76561190000000101UL) }) }]);
 		eLibT.GetProperty("Family", EI)!.SetValue(eBot.Library, new FakeFamily());
-		Check("night: the family game in use is left out, the rest (software too) banks", eMode.NightGameCount == 7, $"{eMode.NightGameCount}");
+		Check("night: the family game in use is left out, and only one game banks", eMode.NightGameCount == 1, $"{eMode.NightGameCount}");
 		var eOut = eMode.NightLeftOut();
-		Check("night: the reason names the game and why", (eOut.Count == 1) && (eOut[0].App == 1808500)
-			&& (eOut[0].Why.ToEnglish() == "ARC Raiders left out - someone in your Steam Family is playing it (back 20 min after they stop)"), string.Join(" | ", eOut.Select(static o => o.Why.ToEnglish())));
+		Check("night: the reason names the game and why - the family one, and the rest as one at a time", (eOut.Count == 7)
+			&& eOut.Any(static o => (o.App == 1808500) && (o.Why.ToEnglish() == "ARC Raiders left out - someone in your Steam Family is playing it (back 20 min after they stop)"))
+			&& eOut.Where(static o => o.App != 1808500).All(static o => o.Why.ToEnglish().EndsWith("left out - human mode idles one game at a time", StringComparison.Ordinal)),
+			string.Join(" | ", eOut.Select(static o => o.Why.ToEnglish())));
 		string eItems = eMode.NightItems();
-		Check("night: every item is named, software marked", eItems == "Counter-Strike 2, Team Fortress 2, sbox, ShareX (software), OBS Studio (software), Godot Engine (software), Blender (software)", eItems);
+		Check("night: the one item is named", eItems == "Counter-Strike 2", eItems);
 		typeof(GamerFarm.Modules.HumanMode).GetField("_phase", EI)!.SetValue(eMode, GamerFarm.Modules.HumanMode.Phase.NightIdle);
 		string eStatus = eMode.Status;
 		Check("night status: lists each item and the game left out with why",
-			eStatus.StartsWith("asleep, banking hours quietly on Counter-Strike 2, Team Fortress 2, sbox, ShareX (software)", StringComparison.Ordinal)
+			eStatus.StartsWith("asleep, banking hours quietly on Counter-Strike 2 ", StringComparison.Ordinal)
 			&& eStatus.Contains(" · ARC Raiders left out - someone in your Steam Family is playing it (back 20 min after they stop)", StringComparison.Ordinal), eStatus);
 		string eHuman = await Commands.RunAsync(eMgr, "human e-night");
-		Check("human: the night's items and the left-out game with why", eHuman.Contains("overnight   Counter-Strike 2, Team Fortress 2, sbox, ShareX (software)", StringComparison.Ordinal)
+		Check("human: the night's items and the left-out game with why", eHuman.Contains("overnight   Counter-Strike 2", StringComparison.Ordinal) && !eHuman.Contains("overnight   Counter-Strike 2, ", StringComparison.Ordinal)
 			&& eHuman.Contains("ARC Raiders left out - someone in your Steam Family is playing it", StringComparison.Ordinal), eHuman);
 		string eConfig = await Commands.RunAsync(eMgr, "config e-night");
 		Check("config: says it too", eConfig.Contains("ARC Raiders left out - someone in your Steam Family is playing it", StringComparison.Ordinal), eConfig);
@@ -22270,7 +22559,8 @@ if (GamerFarm.Core.SelfUpdate.Supported) {
 		foreach (object k in eFree.Keys.Cast<object>().ToList()) {
 			eFree[k] = DateTime.UtcNow.AddMinutes(-21);
 		}
-		Check("night: 20 minutes after they stop, the family game is back on", eMode.NightLeftOut().All(static o => o.App != 1808500) && eMode.NightItems().Contains("ARC Raiders", StringComparison.Ordinal));
+		Check("night: 20 minutes after they stop, the family game is no longer held for the family (one game at a time still holds)",
+			eMode.NightLeftOut().Where(static o => o.App == 1808500).All(static o => o.Why.ToEnglish() == "ARC Raiders left out - human mode idles one game at a time"));
 
 		string eHost = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "GamerFarm", "Web", "WebHost.cs"));
 		string eJs = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "src", "GamerFarm", "wwwroot", "app.js"));
@@ -30255,6 +30545,44 @@ await Polish182Checks.RunAsync(Check, Path.Combine(AppContext.BaseDirectory, "..
 			&& !GamerFarm.Config.Live.Global.DisabledPlugins.Contains("Demo") && installed.Message.ToEnglish().Contains("Restart", StringComparison.Ordinal), installed.Message.ToEnglish());
 		var removed = GamerFarm.Plugins.Addons.Uninstall(list, "demo");
 		Check("add-on remove: the file goes (not loaded, so straight away)", !File.Exists(Path.Combine(plugDir, "gamerfarm.demo.dll")), removed.ToEnglish());
+
+		// ── 2.1.3: one that can send trade offers by itself is asked about before it goes in; the yes is kept against its hash ──
+		static byte[] TradeProbe(string text) {
+			var ab = new System.Reflection.Emit.PersistedAssemblyBuilder(new System.Reflection.AssemblyName("TradeProbe" + Guid.NewGuid().ToString("N")), typeof(object).Assembly);
+			var tb = ab.DefineDynamicModule("TradeProbe").DefineType("Probe", System.Reflection.TypeAttributes.Public | System.Reflection.TypeAttributes.Class);
+			var il = tb.DefineMethod("Go", System.Reflection.MethodAttributes.Public | System.Reflection.MethodAttributes.Static, typeof(string), Type.EmptyTypes).GetILGenerator();
+			il.Emit(System.Reflection.Emit.OpCodes.Ldstr, text);
+			il.Emit(System.Reflection.Emit.OpCodes.Ret);
+			tb.CreateType();
+			using var ms = new MemoryStream();
+			ab.Save(ms);
+			return ms.ToArray();
+		}
+		byte[] trader = TradeProbe("sendswap {0} {1} {2} {3}"), trader2 = TradeProbe("SendSwap {0} {1} {2} {3} - 1.1");
+		string traderSha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(trader));
+		string trader2Sha = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(trader2));
+		byte[] tj = System.Text.Encoding.UTF8.GetBytes(IndexJson("https://github.com/VisaHolder/gamerfarm/releases/download/v1.9.0/gamerfarm.demo.dll", hash: traderSha));
+		var traderList = GamerFarm.Plugins.Addons.Parse(tj, Sign(tj), pub, out _)!;
+		GamerFarm.Config.Live.Global.TradingAddonsConfirmed = [];
+		var asked = await GamerFarm.Plugins.Addons.InstallFromAsync(traderList, "demo", (_, _) => Give(trader), CancellationToken.None);
+		Check("add-on install (2.1.3): one whose file can send trade offers isn't put in without a yes - its warning comes back, nothing written",
+			!asked.Ok && GamerFarm.Plugins.TradeScan.IsWarning(asked.Message) && asked.Message.ToEnglish().StartsWith("Demo can send trade offers from your accounts by itself", StringComparison.Ordinal)
+			&& !File.Exists(Path.Combine(plugDir, "gamerfarm.demo.dll")) && !GamerFarm.Plugins.TradeScan.Confirmed(traderSha), asked.Message.ToEnglish());
+		var yes = await GamerFarm.Plugins.Addons.InstallFromAsync(traderList, "demo", (_, _) => Give(trader), CancellationToken.None, confirmTrades: true);
+		Check("add-on install (2.1.3): with the yes it goes in, and the yes is kept against that file's SHA-256 - and survives a restart",
+			yes.Ok && File.ReadAllBytes(Path.Combine(plugDir, "gamerfarm.demo.dll")).SequenceEqual(trader) && GamerFarm.Plugins.TradeScan.Confirmed(traderSha)
+			&& GamerFarm.Config.ConfigStore.LoadGlobal().TradingAddonsConfirmed.Contains(traderSha), yes.Message.ToEnglish());
+		var again = await GamerFarm.Plugins.Addons.InstallFromAsync(traderList, "demo", (_, _) => Give(trader), CancellationToken.None);
+		byte[] tj2 = System.Text.Encoding.UTF8.GetBytes(IndexJson("https://github.com/VisaHolder/gamerfarm/releases/download/v1.9.0/gamerfarm.demo.dll", hash: trader2Sha));
+		var trader2List = GamerFarm.Plugins.Addons.Parse(tj2, Sign(tj2), pub, out _)!;
+		var update = await GamerFarm.Plugins.Addons.InstallFromAsync(trader2List, "demo", (_, _) => Give(trader2), CancellationToken.None);
+		Check("add-on install (2.1.3): the same file again isn't asked about; a new version that is another file and can still trade asks again",
+			again.Ok && !update.Ok && GamerFarm.Plugins.TradeScan.IsWarning(update.Message) && !GamerFarm.Plugins.TradeScan.Confirmed(trader2Sha), update.Message.ToEnglish());
+		GamerFarm.Plugins.Addons.Uninstall(traderList, "demo");
+		GamerFarm.Config.Live.Global.TradingAddonsConfirmed = [];
+		var quiet = await GamerFarm.Plugins.Addons.InstallFromAsync(list!, "demo", (_, _) => Give(dll), CancellationToken.None);
+		Check("add-on install (2.1.3): one that sends no trade offers goes in as before, with no question", quiet.Ok && !GamerFarm.Plugins.TradeScan.IsWarning(quiet.Message), quiet.Message.ToEnglish());
+		GamerFarm.Plugins.Addons.Uninstall(list, "demo");
 		File.WriteAllBytes(Path.Combine(plugDir, "held.dll"), [1]);
 		File.WriteAllBytes(Path.Combine(plugDir, "held.dll.new"), [2]);
 		File.WriteAllBytes(Path.Combine(plugDir, "gone.dll"), [3]);
@@ -31410,6 +31738,9 @@ await SignInLinkChecks.RunAsync(Check, Path.Combine(AppContext.BaseDirectory, ".
 		&& top.GetProperty("url").GetString()!.StartsWith("https://github.com/VisaHolder/nocatfarm/releases/download/", StringComparison.Ordinal));
 }
 
+// ── safety audit (2026-12): see SafetyChecks ──────────────────────────────────────────────────────────────────────────
+await SafetyChecks.RunAsync(Check);
+
 // ── 2.1.0: fewer writes to disk (see DiskWriteChecks) ─────────────────────────────────────────────────────────────────
 await DiskWriteChecks.RunAsync(Check);
 
@@ -32215,6 +32546,7 @@ static class CommandSweep {
 		["reload"] = [],
 		["screen"] = ["bogus"],
 		["swaps"] = ["robo", "preview robo", "check robo", "check", "off robo"],
+		["market"] = ["raw", "raw robo", "raw robo history", "raw robo bogus", "raw nosuch history"],
 	};
 
 	public static async Task RunAsync(Action<string, bool, string> check) {
