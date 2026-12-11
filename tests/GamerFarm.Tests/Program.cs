@@ -8159,11 +8159,11 @@ if (Environment.GetEnvironmentVariable("NOCAT_BANPAGES") is { Length: > 0 } banP
 	SteamKit2.ProtocolTypes Transport(int setting) {
 		GamerFarm.Config.Live.Global.SteamProtocol = setting;
 
-		return ((SteamKit2.SteamConfiguration) configure.Invoke(null, [new GamerFarm.Config.BotConfig()])!).ProtocolTypes;
+		return ((SteamKit2.SteamConfiguration) configure.Invoke(null, [new GamerFarm.Config.BotConfig(), null])!).ProtocolTypes;
 	}
 
-	Check("connection: 'Connect using' picks the transport (either / WebSocket / TCP)",
-		Transport(0) == SteamKit2.ProtocolTypes.All && Transport(1) == SteamKit2.ProtocolTypes.WebSocket && Transport(2) == SteamKit2.ProtocolTypes.Tcp);
+	Check("connection: 'Connect using' picks the transport (either / WebSocket / TCP only connects like either: Steam lists no tcp servers)",
+		Transport(0) == SteamKit2.ProtocolTypes.All && Transport(1) == SteamKit2.ProtocolTypes.WebSocket && Transport(2) == SteamKit2.ProtocolTypes.All);
 	GamerFarm.Config.Live.Global.SteamProtocol = protocolWas;
 
 	// The console's backspace: the whole emoji, and the right number of columns rubbed out.
@@ -27855,8 +27855,8 @@ await CommandSweep.RunAsync(Check);
 		DateTime lxNow = DateTime.UtcNow;
 		GamerFarm.Core.OurListings.Add("lx-acct", 77, "753-Lx Card", 26, lxNow.AddDays(-1), 30);
 		GamerFarm.Core.OurListings.History lxHist = new([new(77, "753-Lx Card", 26, lxNow.AddHours(-2))], DateTime.MinValue);
-		var (_, lxSold, _) = GamerFarm.Core.OurListings.ReviewAll("lx-acct", [], lxHist, lxNow);
-		var (_, lxSoldAgain, _) = GamerFarm.Core.OurListings.ReviewAll("lx-acct", [], lxHist, lxNow.AddHours(1));
+		var (_, lxSold, _, _) = GamerFarm.Core.OurListings.ReviewAll("lx-acct", [], lxHist, lxNow);
+		var (_, lxSoldAgain, _, _) = GamerFarm.Core.OurListings.ReviewAll("lx-acct", [], lxHist, lxNow.AddHours(1));
 		Check("live extras: a sale the market history confirms counts once - never again on the next look",
 			(lxSold.Count == 1) && (lxSoldAgain.Count == 0) && (GamerFarm.Core.FarmTotals.UnsentExtras().Sold == 2), $"{GamerFarm.Core.FarmTotals.UnsentExtras()}");
 
@@ -31743,6 +31743,12 @@ await SafetyChecks.RunAsync(Check);
 
 // ── issues #15-#18 (2026-12): see IssueChecks ────────────────────────────────────────────────────────────────────────────
 IssueChecks.Run(Check);
+
+// ── 2.1.8: changing a listing's price where it stands (see PriceChangeChecks) ───────────────────────────────────────────
+await PriceChangeChecks.RunAsync(Check);
+
+// ── 2.1.8: the dashboard's Market page - listings and a price changed where it stands (see MarketPageChecks) ─────────────
+await MarketPageChecks.RunAsync(Check);
 
 // ── 2.1.0: fewer writes to disk (see DiskWriteChecks) ─────────────────────────────────────────────────────────────────
 await DiskWriteChecks.RunAsync(Check);
