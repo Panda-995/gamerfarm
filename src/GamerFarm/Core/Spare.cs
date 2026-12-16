@@ -562,6 +562,14 @@ public static partial class Spare {
 
 		SpareDecision d = Choose(item with { Tradable = true, Marketable = true }, input) with { Item = item };
 
+		// PR #21 (killerboyyy777): gems made while the lock runs are untradable and stay a stack of their own for good, even
+		// after the lock ends - made once it ends, they're tradable and join the rest. It's only days, so it waits.
+		if (d.Verdict == SpareVerdict.Gems) {
+			return new SpareDecision(item, SpareVerdict.Keep, item.TradableAfter == DateTime.MaxValue
+				? new Said("kept until it can be traded - its gems can be traded then")
+				: new Said("kept until {0} - its gems can be traded then", DateOnly.FromDateTime(item.TradableAfter!.Value).ToString("O", CultureInfo.InvariantCulture)), d.PriceCents, d.GemValue);
+		}
+
 		if (d.Verdict != SpareVerdict.Sell) {
 			return d;
 		}
@@ -874,6 +882,15 @@ public static partial class Spare {
 			// 2 alone is "always open": the choices that weigh the pull (1, 3, 4) fall through to the prices below.
 			if (choice == 2) {
 				found.Add(new PackDecision(pack, true, new Said("set to always open")));
+
+				continue;
+			}
+
+			// Issue #20: a pack that can never go on the market (not a lock that ends) has no price to weigh against and no
+			// gem value, so waiting for one kept it shut for good. Its cards are worth more than a pack nothing can be done
+			// with - it's opened. "Off" and the never-open list (above) still keep it shut.
+			if (!pack.Sellable) {
+				found.Add(new PackDecision(pack, true, new Said("can't be sold on the market - opened for its cards")));
 
 				continue;
 			}
